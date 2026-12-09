@@ -7,37 +7,63 @@ import { getFinanceDataAction } from "./finance.js";
 
 const SHOONYA_API = "https://api.shoonya.com/NorenWClientAPI";
 
-// Cached ISIN-to-Symbol mappings (supports INE... equities and INF... ETFs)
+// Cached ISIN-to-Symbol and Exchange|Symbol-to-ISIN mappings (supports INE... equities and INF... ETFs)
 let isinMap = null;
-function getInstrumentByValue(value) {
-  if (!value || typeof value !== "string") return null;
-  const clean = value.trim();
+let symbolMap = null;
+const ISIN_REGEX = /^IN[A-Z0-9]{10}$/;
 
-  if (!isinMap) {
-    try {
-      const filePath = path.join(process.cwd(), "data", "instruments.json");
-      const raw = fs.readFileSync(filePath, "utf8");
-      const parsed = JSON.parse(raw);
-      isinMap = new Map();
-      if (Array.isArray(parsed?.instruments)) {
-        for (const inst of parsed.instruments) {
-          if (inst.value && inst.symbol) {
-            isinMap.set(inst.value.trim().toUpperCase(), {
-              symbol: inst.symbol.toUpperCase(),
-              bseCode: inst.bseCode,
-              label: inst.label,
-              etf: inst.etf,
-            });
+function ensureInstrumentMaps() {
+  if (isinMap && symbolMap) return;
+  isinMap = new Map();
+  symbolMap = new Map();
+  try {
+    const filePath = path.join(process.cwd(), "data", "instruments.json");
+    const raw = fs.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.instruments)) {
+      for (const inst of parsed.instruments) {
+        if (inst.value && inst.symbol) {
+          const isin = inst.value.trim().toUpperCase();
+          const symbol = inst.symbol.trim().toUpperCase();
+          const record = {
+            isin,
+            symbol,
+            bseCode: inst.bseCode,
+            label: inst.label,
+            etf: inst.etf,
+            nse: Boolean(inst.nse),
+            bse: Boolean(inst.bse),
+          };
+          isinMap.set(isin, record);
+          if (record.nse && !symbolMap.has(`NSE|${symbol}`)) {
+            symbolMap.set(`NSE|${symbol}`, record);
+          }
+          if (record.bse && !symbolMap.has(`BSE|${symbol}`)) {
+            symbolMap.set(`BSE|${symbol}`, record);
+          }
+          if (!symbolMap.has(symbol)) {
+            symbolMap.set(symbol, record);
           }
         }
       }
-    } catch (err) {
-      console.warn("[shoonyaCandles] Could not load instruments.json for ISIN mapping:", err.message);
-      isinMap = new Map();
     }
+  } catch (err) {
+    console.warn("[shoonyaCandles] Could not load instruments.json for ISIN mapping:", err.message);
   }
+}
 
-  return isinMap.get(clean.toUpperCase()) || null;
+function getInstrumentByValue(value) {
+  if (!value || typeof value !== "string") return null;
+  ensureInstrumentMaps();
+  return isinMap.get(value.trim().toUpperCase()) || null;
+}
+
+function getInstrumentBySymbol(symbol, exch = "NSE") {
+  if (!symbol || typeof symbol !== "string") return null;
+  ensureInstrumentMaps();
+  const upperSym = symbol.trim().toUpperCase();
+  const upperExch = exch.trim().toUpperCase();
+  return symbolMap.get(`${upperExch}|${upperSym}`) || symbolMap.get(upperSym) || null;
 }
 
 // In-memory token lookup cache to eliminate redundant SearchScrip calls
@@ -60,13 +86,46 @@ const KNOWN_INDICES = Object.freeze({
 });
 
 function resolveUpstoxInstrumentKey(instrumentKey) {
-  const [, companyValue = ""] = String(instrumentKey || "").split("|");
+  const [indexName = "", companyValue = ""] = String(instrumentKey || "").split("|");
   const upperVal = companyValue.trim().toUpperCase();
-  return KNOWN_INDICES[upperVal]?.upstoxKey || instrumentKey;
+  if (KNOWN_INDICES[upperVal]?.upstoxKey) {
+    return KNOWN_INDICES[upperVal].upstoxKey;
+  }
+
+  const upperIdx = indexName.trim().toUpperCase();
+  if ((upperIdx === "NSE_EQ" || upperIdx === "BSE_EQ") && upperVal && !ISIN_REGEX.test(upperVal)) {
+    const exch = upperIdx.startsWith("BSE") ? "BSE" : "NSE";
+    const instInfo = getInstrumentBySymbol(upperVal, exch);
+    if (instInfo?.isin) {
+      return `${upperIdx}|${instInfo.isin}`;
+    }
+  }
+
+  return instrumentKey;
+}
+
+function resolveYahooSymbol(instrumentKey) {
+  const [indexName = "", companyValue = ""] = String(instrumentKey || "").split("|");
+  const upperVal = companyValue.trim().toUpperCase();
+  if (KNOWN_INDICES[upperVal]?.yahooSymbol) {
+    return KNOWN_INDICES[upperVal].yahooSymbol;
+  }
+
+  const upperIdx = indexName.trim().toUpperCase();
+  if (upperIdx.startsWith("MCX")) return null;
+
+  const exch = upperIdx.startsWith("BSE") ? "BSE" : "NSE";
+  const instInfo = getInstrumentByValue(upperVal) || getInstrumentBySymbol(upperVal, exch);
+  const symbol = instInfo?.symbol || upperVal;
+  const bseCode = instInfo?.bseCode || null;
+  return exch === "BSE" ? `${bseCode || symbol}.BO` : `${symbol}.NS`;
 }
 
 async function callShoonya(endpoint, payload, accessToken, timeoutMs = 15000) {
-  const body = `jData=${JSON.stringify(payload)}&jKey=${encodeURIComponent(accessToken)}`;
+  // Shoonya expects raw JSON after jData= (percent-encoding '{' returns HTTP 400),
+  // so escape '&' inside JSON as \u0026 to avoid splitting the form body on M&M/ARE&M.
+  const serializedPayload = JSON.stringify(payload).replace(/&/g, "\\u0026");
+  const body = `jData=${serializedPayload}&jKey=${encodeURIComponent(accessToken)}`;
   const response = await fetch(`${SHOONYA_API}/${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
@@ -94,18 +153,17 @@ async function resolveShoonyaTarget(rawKey, uid, accessToken) {
   }
 
   // 2. Resolve Stock / ETF Symbol from ISIN (INE... or INF...)
+  const exch = upperIdx.startsWith("MCX") ? "MCX" : upperIdx.startsWith("BSE") ? "BSE" : "NSE";
   let symbol = upperVal;
   let bseCode = null;
-  let yahooSymbol = null;
 
-  const instInfo = getInstrumentByValue(companyValue);
+  const instInfo = getInstrumentByValue(companyValue) || getInstrumentBySymbol(companyValue, exch);
   if (instInfo?.symbol) {
     symbol = instInfo.symbol;
     bseCode = instInfo.bseCode;
   }
 
-  const exch = upperIdx.startsWith("MCX") ? "MCX" : upperIdx.startsWith("BSE") ? "BSE" : "NSE";
-  yahooSymbol = exch === "MCX" ? null : exch === "BSE" ? `${bseCode || symbol}.BO` : `${symbol}.NS`;
+  const yahooSymbol = exch === "MCX" ? null : exch === "BSE" ? `${bseCode || symbol}.BO` : `${symbol}.NS`;
 
   const cacheKey = `${exch}|${symbol}`;
   if (scripTokenCache.has(cacheKey)) {
@@ -249,21 +307,28 @@ async function executeFallback({
   // 1. Try Upstox
   try {
     const upstoxKey = resolveUpstoxInstrumentKey(instrumentKey);
-    const upstoxRes = await getUpstoxCandlesAction({
-      type,
-      instrumentKey: upstoxKey,
-      interval,
-      apiInterval,
-      toDate,
-      fromDate,
-    });
+    const [upstoxSeg = "", upstoxVal = ""] = String(upstoxKey || "").split("|");
+    const isUnresolvedEquityKey =
+      (upstoxSeg === "NSE_EQ" || upstoxSeg === "BSE_EQ") &&
+      !ISIN_REGEX.test(upstoxVal.trim());
 
-    if (upstoxRes?.data?.candles && upstoxRes.data.candles.length > 0) {
-      return {
-        status: "success",
-        source: "upstox",
-        data: upstoxRes.data,
-      };
+    if (!isUnresolvedEquityKey) {
+      const upstoxRes = await getUpstoxCandlesAction({
+        type,
+        instrumentKey: upstoxKey,
+        interval,
+        apiInterval,
+        toDate,
+        fromDate,
+      });
+
+      if (upstoxRes?.data?.candles && upstoxRes.data.candles.length > 0) {
+        return {
+          status: "success",
+          source: "upstox",
+          data: upstoxRes.data,
+        };
+      }
     }
   } catch (err) {
     console.warn(`[shoonyaCandles] Upstox fallback failed:`, err.message);
@@ -300,9 +365,7 @@ export async function getShoonyaCandlesAction({
 
   // If Shoonya credentials are not present, trigger fallback
   if (!uid || !accessToken) {
-    const [indexName = "", companyValue = ""] = String(instrumentKey || "").split("|");
-    const upperVal = companyValue.trim().toUpperCase();
-    const yahooSymbol = KNOWN_INDICES[upperVal]?.yahooSymbol || (indexName.startsWith("BSE") ? `${upperVal}.BO` : `${upperVal}.NS`);
+    const yahooSymbol = resolveYahooSymbol(instrumentKey);
     return executeFallback({ type, instrumentKey, interval, apiInterval, toDate, fromDate, yahooSymbol });
   }
 
@@ -450,7 +513,7 @@ export async function getShoonyaCandlesAction({
       apiInterval,
       toDate,
       fromDate,
-      yahooSymbol: resolvedTarget?.yahooSymbol,
+      yahooSymbol: resolvedTarget?.yahooSymbol ?? resolveYahooSymbol(instrumentKey),
     });
   }
 }

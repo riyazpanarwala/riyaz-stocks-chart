@@ -31,7 +31,8 @@ const MCX_COMMODITIES = new Set([
 ]);
 
 async function callShoonya(endpoint, payload, accessToken, timeoutMs = 15000) {
-  const body = `jData=${JSON.stringify(payload)}&jKey=${encodeURIComponent(accessToken)}`;
+  const serializedPayload = JSON.stringify(payload).replace(/&/g, "\\u0026");
+  const body = `jData=${serializedPayload}&jKey=${encodeURIComponent(accessToken)}`;
   const response = await fetch(`${SHOONYA_API}/${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },

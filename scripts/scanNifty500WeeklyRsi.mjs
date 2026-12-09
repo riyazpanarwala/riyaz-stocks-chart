@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { NseIndia } from "stock-nse-india";
 import { getShoonyaCandlesAction } from "../src/app/actions/shoonyaCandles.js";
+import { resolveUniverseInstrument } from "../src/engine/config/stocksUniverse.js";
 import { rsi } from "../src/engine/indicators/rsi.js";
 
 function parseArgs(argv) {
@@ -10,7 +11,7 @@ function parseArgs(argv) {
     min: 40,
     max: 65,
     days: 730,
-    concurrency: 5,
+    concurrency: 3,
     limit: 0,
     json: false,
     csv: false,
@@ -213,13 +214,28 @@ function buildLatestSessionDailyCandle(rows = []) {
 }
 
 /**
+ * Resolves an NSE symbol to its Upstox ISIN-backed instrumentKey (e.g. NSE_EQ|INE...)
+ * so Shoonya, Upstox, and Yahoo fallbacks all receive the canonical key.
+ */
+function resolveScannerInstrumentKey(symbol) {
+  try {
+    const resolved = resolveUniverseInstrument(symbol, { exchange: "NSE" });
+    if (resolved?.instrumentKey) return resolved.instrumentKey;
+  } catch {
+    // Fall back to symbol-based key if absent from local instruments snapshot
+  }
+  return `NSE_EQ|${symbol}`;
+}
+
+/**
  * Fetches weekly candles for a symbol (Shoonya first, with Upstox/Yahoo fallback)
  * and computes Wilder's 14-period weekly RSI.
  */
 async function evaluateSymbolWeeklyRsi(symbol, { fromDate, toDate }) {
+  const instrumentKey = resolveScannerInstrumentKey(symbol);
   const res = await getShoonyaCandlesAction({
     type: "historical",
-    instrumentKey: `NSE_EQ|${symbol}`,
+    instrumentKey,
     interval: "weeks",
     fromDate,
     toDate,
@@ -247,11 +263,11 @@ async function evaluateSymbolWeeklyRsi(symbol, { fromDate, toDate }) {
   // If Shoonya EODChartData hasn't published today's candle yet, merge today's TPSeries intraday candle
   const todayIst = getIstDateStr(new Date());
   const latestIst = parsed.length > 0 ? getIstDateStr(parsed.at(-1).time) : null;
-  if (latestIst && todayIst && latestIst < todayIst) {
+  if (res.source === "shoonya" && latestIst && todayIst && latestIst < todayIst) {
     try {
       const intraRes = await getShoonyaCandlesAction({
         type: "intraday",
-        instrumentKey: `NSE_EQ|${symbol}`,
+        instrumentKey,
         interval: "minutes",
         apiInterval: 5,
       });
