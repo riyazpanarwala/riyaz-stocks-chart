@@ -154,8 +154,8 @@ export const config = {
      * Match all requests except:
      * - _next/static (static files)
      * - _next/image (image optimization files)
-     * - favicon.ico, sitemap.xml, robots.txt
+     * - favicon.ico, favicon.svg, apple-touch-icon.png, manifest.json, browserconfig.xml, icons/, sitemap.xml, robots.txt
      */
-    "/((?!_next/static|_next/image|favicon.ico|robots.txt|sitemap.xml).*)",
+    "/((?!_next/static|_next/image|favicon\\.ico|favicon\\.svg|apple-touch-icon\\.png|manifest\\.json|browserconfig\\.xml|icons/|robots\\.txt|sitemap\\.xml).*)",
   ],
 };
