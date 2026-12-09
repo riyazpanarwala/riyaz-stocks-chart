@@ -7,6 +7,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { C } from "../constants.js";
 import { strikePitch } from "../utils/parsers.js";
 import { liquidQuote } from "../utils/tradeRules.js";
+import { resolveLockedPlan, computeLivePnl } from "../utils/breakoutPlan.js";
 
 export const BreakoutActionCard = React.memo(function BreakoutActionCard({
   breakoutSignals = [],
@@ -20,6 +21,7 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
 }) {
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [lockedPlan, setLockedPlan] = useState(null);
   const copyTimeoutRef = useRef(null);
 
   useEffect(() => {
@@ -53,29 +55,77 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
   const leg = row?.[side];
   const quote = liquidQuote(leg);
   const ltp = leg?.lastPrice ?? 0;
+  const liveOptionPrice = ltp > 0 ? ltp : (quote.ask ?? 0);
 
   // Only activate action card if directional signal is strong AND row exists with liquid quote
   const hasAction = (isBull || isBear) &&
     (activeBreakout ? activeBreakout.strength >= 65 : (sig?.strength ?? 0) >= 65) &&
     Boolean(row && quote.valid);
 
-  // Spot Risk & Target Plan
-  const spotRisk = Math.round(pitch * 0.45); // ~20-25 pts on Nifty
-  const spotStop = isBull ? Math.round(spot - spotRisk) : Math.round(spot + spotRisk);
-  const spotTgt1 = isBull ? Math.round(spot + spotRisk * 1.5) : Math.round(spot - spotRisk * 1.5);
-  const spotTgt2 = isBull ? Math.round(spot + spotRisk * 2.2) : Math.round(spot - spotRisk * 2.2);
-
-  // Option Points estimate (approx delta 0.75)
+  const signalKey = hasAction
+    ? `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}`
+    : null;
   const estDelta = 0.75;
-  const optStop = Math.max(1, Math.round(ltp - spotRisk * estDelta));
-  const optTgt1 = Math.round(ltp + (spotRisk * 1.5) * estDelta);
-  const optTgt2 = Math.round(ltp + (spotRisk * 2.2) * estDelta);
+  const storageKey = `breakout-locked-plan:${instrument.symbol}:${activeExpiry ?? "near"}`;
+
+  // Restore persisted locked plan on symbol/expiry change if it matches the active signal
+  useEffect(() => {
+    if (!signalKey) {
+      setLockedPlan(null);
+      try { sessionStorage.removeItem(storageKey); } catch { /* ignore */ }
+      return;
+    }
+    setLockedPlan((prev) => {
+      if (prev && prev.key === signalKey) return prev;
+      try {
+        const stored = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+        if (stored && stored.key === signalKey) return stored;
+      } catch { /* ignore */ }
+      const next = resolveLockedPlan(prev, {
+        hasAction,
+        signalKey,
+        isBull,
+        spot,
+        pitch,
+        ltp,
+        ask: quote.ask ?? 0,
+        estDelta,
+      });
+      try {
+        if (next) sessionStorage.setItem(storageKey, JSON.stringify(next));
+      } catch { /* ignore */ }
+      return next;
+    });
+  }, [hasAction, signalKey, storageKey, isBull, spot, pitch, ltp, quote.ask]);
+
+  // Synchronous fallback so the very first active render has a valid plan
+  const plan = hasAction
+    ? resolveLockedPlan(lockedPlan, {
+        hasAction,
+        signalKey,
+        isBull,
+        spot,
+        pitch,
+        ltp,
+        ask: quote.ask ?? 0,
+        estDelta,
+      })
+    : null;
+
+  const livePnl = plan
+    ? computeLivePnl({
+        entryOptionPrice: plan.entryOptionPrice,
+        liveOptionPrice,
+        lotSize,
+      })
+    : null;
 
   const copyOrder = () => {
+    if (!plan) return;
     const text = `${instrument.symbol} ${recommendedStrike} ${side} (${activeExpiry ?? "Near"})\n` +
-      `Action: BUY @ ₹${ltp || quote.ask} (Spread: ${quote.spreadPct <= 10 ? quote.spreadPct.toFixed(1) + "%" : "wide"})\n` +
-      `Spot SL: ${spotStop} (-${spotRisk} pts) | Option SL: ₹${optStop}\n` +
-      `Spot TGT: ${spotTgt1} / ${spotTgt2} (+${Math.round(spotRisk * 1.5)} pts) | Option TGT: ₹${optTgt1}\n` +
+      `Action: BUY @ Entry ₹${plan.entryOptionPrice.toFixed(1)} (Live: ₹${liveOptionPrice.toFixed(1)}, Spread: ${quote.spreadPct <= 10 ? quote.spreadPct.toFixed(1) + "%" : "wide"})\n` +
+      `Spot SL: ${plan.spotStop} (-${plan.spotRisk} pts) | Option SL: ₹${plan.optStop}\n` +
+      `Spot TGT: ${plan.spotTgt1} / ${plan.spotTgt2} (+${Math.round(plan.spotRisk * 1.5)} pts) | Option TGT: ₹${plan.optTgt1} / ₹${plan.optTgt2}\n` +
       `Max Holding Time: 40 Minutes (Exit if stalled)`;
 
     const handleFailure = () => {
@@ -171,33 +221,49 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
           <div style={{ fontSize: 14, fontWeight: 800, color: C.text }}>
             {recommendedStrike} {side}
           </div>
-          <div style={{ fontSize: 9, color: C.blue }}>ITM (Delta ~{estDelta})</div>
+          <div style={{ fontSize: 9, color: C.blue }}>ITM (Delta ~{plan.estDelta})</div>
+        </div>
+
+        <div>
+          <div style={{ fontSize: 9, color: C.muted }}>ENTRY PRICE (LOCKED)</div>
+          <div style={{ fontSize: 14, fontWeight: 700, color: C.text }}>
+            ₹{plan.entryOptionPrice > 0 ? plan.entryOptionPrice.toFixed(1) : "—"}
+          </div>
+          <div style={{ fontSize: 9, color: C.muted }}>
+            Spot: {Math.round(plan.entrySpot)}
+          </div>
         </div>
 
         <div>
           <div style={{ fontSize: 9, color: C.muted }}>LIVE OPTION PRICE</div>
           <div style={{ fontSize: 14, fontWeight: 700, color: C.text }}>
-            ₹{ltp > 0 ? ltp.toFixed(1) : quote.ask?.toFixed(1) ?? "—"}
+            ₹{liveOptionPrice > 0 ? liveOptionPrice.toFixed(1) : "—"}
           </div>
-          <div style={{ fontSize: 9, color: quote.spreadPct <= 3 ? C.green : C.yellow }}>
-            Spread: {quote.spreadPct <= 10 ? quote.spreadPct.toFixed(1) + "%" : "wide"}
-          </div>
+          {livePnl ? (
+            <div style={{ fontSize: 9, fontWeight: 700, color: livePnl.pnlPts >= 0 ? C.green : C.red }}>
+              P&amp;L: {livePnl.pnlPts >= 0 ? "+" : ""}{livePnl.pnlPts.toFixed(1)} pts ({livePnl.pnlRs >= 0 ? "+" : "-"}₹{Math.abs(Math.round(livePnl.pnlRs))}/lot)
+            </div>
+          ) : (
+            <div style={{ fontSize: 9, color: quote.spreadPct <= 3 ? C.green : C.yellow }}>
+              Spread: {quote.spreadPct <= 10 ? quote.spreadPct.toFixed(1) + "%" : "wide"}
+            </div>
+          )}
         </div>
 
         <div>
           <div style={{ fontSize: 9, color: C.muted }}>SPOT INVALIDATION STOP</div>
           <div style={{ fontSize: 14, fontWeight: 700, color: C.red }}>
-            {spotStop}
+            {plan.spotStop}
           </div>
-          <div style={{ fontSize: 9, color: C.red }}>Option SL: ~₹{optStop}</div>
+          <div style={{ fontSize: 9, color: C.red }}>Option SL: ~₹{plan.optStop}</div>
         </div>
 
         <div>
           <div style={{ fontSize: 9, color: C.muted }}>SPOT TARGET (1.5R / 2.2R)</div>
           <div style={{ fontSize: 14, fontWeight: 700, color: C.green }}>
-            {spotTgt1} / {spotTgt2}
+            {plan.spotTgt1} / {plan.spotTgt2}
           </div>
-          <div style={{ fontSize: 9, color: C.green }}>Option TGT: ~₹{optTgt1}</div>
+          <div style={{ fontSize: 9, color: C.green }}>Option TGT: ~₹{plan.optTgt1} / ~₹{plan.optTgt2}</div>
         </div>
 
         <div>
