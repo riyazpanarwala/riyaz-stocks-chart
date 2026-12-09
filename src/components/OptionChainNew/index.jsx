@@ -15,6 +15,7 @@ import { useOptionChain }     from "./hooks/useOptionChain.js";
 import { useChainDerived }    from "./hooks/useChainDerived.js";
 import { useSnapshotHistory } from "./hooks/useSnapshotHistory.js";
 import { useSignalCandles } from "./hooks/useSignalCandles.js";
+import { useMockTrading } from "./hooks/useMockTrading.js";
 import { PositionPanel } from "./ui/PositionPanel.jsx";
 
 // ── UI components ─────────────────────────────────────────────
@@ -33,6 +34,7 @@ import { OptionSpotChart }    from "./ui/OptionSpotChart.jsx";
 import { CallPutDiffTable }   from "./ui/CallPutDiffTable.jsx";
 import { ExpiryGammaWatch } from "./ui/ExpiryGammaWatch.jsx";
 import { IVChangeTracker, OITimeline } from "./ui/ChainHistoryPanels.jsx";
+import { MockTradingPanel } from "./ui/MockTradingPanel.jsx";
 import OptionPremiumChart from "./ui/OptionPremiumChart.jsx";
 
 // ─── Tab definition ───────────────────────────────────────────
@@ -180,6 +182,19 @@ export default function App({ initialSymbol = null }) {
     rows, displayRows, prevDisplayRows,
     underlyingValue, atm, pcr, maxPain,
     instrument, activeExpiry, timestamp: error ? null : rawData?.timestamp, candles, now, marketOpen: mktStatus?.open && !error,
+  });
+
+  // ── Localhost Mock Trading Engine ────────────────────────
+  const mockTrading = useMockTrading({
+    instrument,
+    activeExpiry,
+    rows,
+    spot: underlyingValue,
+    atm,
+    sig,
+    breakoutSignals,
+    marketOpen: Boolean(mktStatus?.open && !error),
+    now,
   });
 
   // ── Audio alert trigger for high-strength breakouts (Point 4) ──
@@ -500,6 +515,12 @@ export default function App({ initialSymbol = null }) {
                 <Tab id="nextday"  label="🔮 3:15 Next-Day Setup" activeTab={activeTab} setActiveTab={setActiveTab} />
               )}
               <Tab id="breakout" label={`⚡ Breakouts${breakoutSignals.length ? ` (${breakoutSignals.length})` : ""}`} activeTab={activeTab} setActiveTab={setActiveTab} />
+              <Tab
+                id="mock"
+                label={`🧪 Mock Trading${mockTrading.trades.length ? ` (${mockTrading.stats.openCount > 0 ? `${mockTrading.stats.openCount} Open · ` : ""}${mockTrading.stats.netPnlRs >= 0 ? "+" : "-"}₹${Math.abs(Math.round(mockTrading.stats.netPnlRs))})` : ""}`}
+                activeTab={activeTab}
+                setActiveTab={setActiveTab}
+              />
               {!isIndex && <Tab id="expiry" label="All Expiries" activeTab={activeTab} setActiveTab={setActiveTab} />}
             </div>
 
@@ -600,6 +621,7 @@ export default function App({ initialSymbol = null }) {
                   {activeTab === "nextday" && instrument.symbol === "NIFTY" && <NextDaySignalPanel rows={rows} spot={underlyingValue}
                     timestamp={error ? null : rawData.timestamp} candles={candles} now={now} marketOpen={mktStatus?.open} expiry={activeExpiry} sig={sig} />}
                   {activeTab === "breakout" && <BreakoutPanel signals={breakoutSignals} fetchedAt={fetchedAt} />}
+                  {activeTab === "mock" && <MockTradingPanel {...mockTrading} now={now} />}
                   {activeTab === "expiry" && !isIndex && (
                     <ExpiryCards
                       rawData={rawData} expiries={expiries} activeExpiry={activeExpiry}

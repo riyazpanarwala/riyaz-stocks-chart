@@ -1,0 +1,464 @@
+// Pure mock/paper trading engine and Excel (SpreadsheetML) EOD report generator
+// for evaluating Option Chain signals on localhost without real broker orders.
+
+export function getTradingDateKey(now = Date.now()) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(now));
+    const y = parts.find((p) => p.type === "year")?.value ?? "1970";
+    const m = parts.find((p) => p.type === "month")?.value ?? "01";
+    const d = parts.find((p) => p.type === "day")?.value ?? "01";
+    return `${y}-${m}-${d}`;
+  } catch {
+    return new Date(now).toISOString().slice(0, 10);
+  }
+}
+
+export function formatIstTime(ts) {
+  if (!Number.isFinite(ts)) return "—";
+  try {
+    return new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).format(new Date(ts));
+  } catch {
+    return new Date(ts).toISOString().slice(11, 19);
+  }
+}
+
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
+
+export function createMockTrade({
+  signalKey,
+  symbol,
+  expiry,
+  side,
+  strike,
+  lotSize = 1,
+  lots = 1,
+  plan,
+  strength = null,
+  triggerTitle = "",
+  now = Date.now(),
+}) {
+  const safeLot = lotSize > 0 ? lotSize : 1;
+  const safeLots = lots > 0 ? Math.floor(lots) : 1;
+  const qty = safeLot * safeLots;
+  const entryPrice = round2(plan.entryOptionPrice);
+
+  return {
+    id: `${signalKey}|${now}`,
+    signalKey,
+    symbol,
+    expiry: expiry ?? "Near",
+    side,
+    strike,
+    lotSize: safeLot,
+    lots: safeLots,
+    qty,
+    entryTime: now,
+    entrySpot: plan.entrySpot,
+    entryPrice,
+    spotStop: plan.spotStop,
+    spotTgt1: plan.spotTgt1,
+    spotTgt2: plan.spotTgt2,
+    optStop: plan.optStop,
+    optTgt1: plan.optTgt1,
+    optTgt2: plan.optTgt2,
+    strength,
+    triggerTitle,
+    t1Hit: false,
+    t1HitAt: null,
+    trailingStop: null,
+    maxPrice: entryPrice,
+    minPrice: entryPrice,
+    status: "OPEN",
+    exitTime: null,
+    exitSpot: null,
+    exitPrice: null,
+    exitReason: null,
+    pnlPts: 0,
+    pnlRs: 0,
+  };
+}
+
+export function closeMockTradeManually(trade, { spot = null, liveOptionPrice = 0, reason = "MANUAL_EXIT", now = Date.now() }) {
+  if (!trade || trade.status !== "OPEN") return trade;
+  const exitPrice = round2(liveOptionPrice > 0 ? liveOptionPrice : trade.entryPrice);
+  const pnlPts = round2(exitPrice - trade.entryPrice);
+  const pnlRs = round2(pnlPts * trade.qty);
+  return {
+    ...trade,
+    status: "CLOSED",
+    exitTime: now,
+    exitSpot: spot ?? trade.entrySpot,
+    exitPrice,
+    exitReason: reason,
+    pnlPts,
+    pnlRs,
+  };
+}
+
+export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, now = Date.now(), maxHoldMins = 40 }) {
+  if (!trade || trade.status !== "OPEN") return trade;
+
+  const isBull = trade.side === "CE";
+  const hasOpt = liveOptionPrice > 0;
+  const hasSpot = spot > 0;
+
+  let next = trade;
+  if (hasOpt) {
+    const maxPrice = Math.max(trade.maxPrice ?? trade.entryPrice, liveOptionPrice);
+    const minPrice = Math.min(trade.minPrice ?? trade.entryPrice, liveOptionPrice);
+    if (maxPrice !== trade.maxPrice || minPrice !== trade.minPrice) {
+      next = { ...next, maxPrice: round2(maxPrice), minPrice: round2(minPrice) };
+    }
+  }
+
+  // Check Target 1 hit to activate breakeven trailing stop
+  if (!next.t1Hit) {
+    const spotHitT1 = hasSpot && (isBull ? spot >= next.spotTgt1 : spot <= next.spotTgt1);
+    const optHitT1 = hasOpt && liveOptionPrice >= next.optTgt1;
+    if (spotHitT1 || optHitT1) {
+      next = {
+        ...next,
+        t1Hit: true,
+        t1HitAt: now,
+        trailingStop: next.entryPrice,
+      };
+    }
+  }
+
+  // 1. Stop loss (or breakeven trailing stop if T1 was already hit)
+  if (!next.t1Hit) {
+    const spotStopped = hasSpot && (isBull ? spot <= next.spotStop : spot >= next.spotStop);
+    const optStopped = hasOpt && liveOptionPrice <= next.optStop;
+    if (spotStopped || optStopped) {
+      return closeMockTradeManually(next, {
+        spot,
+        liveOptionPrice: hasOpt ? liveOptionPrice : next.optStop,
+        reason: "STOP_LOSS",
+        now,
+      });
+    }
+  } else if (hasOpt && next.trailingStop != null && liveOptionPrice <= next.trailingStop) {
+    return closeMockTradeManually(next, {
+      spot,
+      liveOptionPrice,
+      reason: "BREAKEVEN_TRAIL",
+      now,
+    });
+  }
+
+  // 2. Target 2 hit
+  const spotHitT2 = hasSpot && (isBull ? spot >= next.spotTgt2 : spot <= next.spotTgt2);
+  const optHitT2 = hasOpt && liveOptionPrice >= next.optTgt2;
+  if (spotHitT2 || optHitT2) {
+    return closeMockTradeManually(next, {
+      spot,
+      liveOptionPrice: hasOpt ? liveOptionPrice : next.optTgt2,
+      reason: "TARGET_2",
+      now,
+    });
+  }
+
+  // 3. Max holding time stop (40 mins)
+  if (now - next.entryTime >= maxHoldMins * 60000 && hasOpt) {
+    return closeMockTradeManually(next, {
+      spot,
+      liveOptionPrice,
+      reason: `TIME_STOP_${maxHoldMins}M`,
+      now,
+    });
+  }
+
+  return next;
+}
+
+export function getTradeLivePnl(trade, liveOptionPrice = 0) {
+  if (!trade) return { pnlPts: 0, pnlRs: 0 };
+  if (trade.status === "CLOSED") {
+    return { pnlPts: trade.pnlPts ?? 0, pnlRs: trade.pnlRs ?? 0 };
+  }
+  if (!(liveOptionPrice > 0)) return { pnlPts: 0, pnlRs: 0 };
+  const pnlPts = round2(liveOptionPrice - trade.entryPrice);
+  const pnlRs = round2(pnlPts * trade.qty);
+  return { pnlPts, pnlRs };
+}
+
+export function getSignalBucket(strength) {
+  if (!Number.isFinite(Number(strength))) return "Unknown";
+  const s = Number(strength);
+  if (s >= 65) return "65%+ (High-Conviction)";
+  if (s >= 50) return "50-64% (Moderate)";
+  return "<50% (Weak)";
+}
+
+export function computeMockStats(trades = [], livePricesById = {}) {
+  let openCount = 0;
+  let closedCount = 0;
+  let wins = 0;
+  let losses = 0;
+  let breakeven = 0;
+  let t1HitCount = 0;
+  let realizedPnlRs = 0;
+  let unrealizedPnlRs = 0;
+  let grossWinRs = 0;
+  let grossLossRs = 0;
+
+  let equity = 0;
+  let peak = 0;
+  let maxDrawdownRs = 0;
+
+  const emptyBucket = () => ({
+    total: 0, closed: 0, wins: 0, losses: 0, winRatePct: 0, realizedPnlRs: 0, unrealizedPnlRs: 0, netPnlRs: 0,
+  });
+  const byStrength = {
+    moderate: emptyBucket(),
+    highConviction: emptyBucket(),
+  };
+
+  for (const t of trades) {
+    if (t.t1Hit) t1HitCount += 1;
+    const s = Number(t.strength);
+    const bucket = Number.isFinite(s) && s >= 65
+      ? byStrength.highConviction
+      : Number.isFinite(s) && s >= 50
+        ? byStrength.moderate
+        : null;
+    if (bucket) bucket.total += 1;
+
+    if (t.status === "OPEN") {
+      openCount += 1;
+      const live = livePricesById[t.id] ?? 0;
+      const unrl = getTradeLivePnl(t, live).pnlRs;
+      unrealizedPnlRs += unrl;
+      if (bucket) bucket.unrealizedPnlRs = round2(bucket.unrealizedPnlRs + unrl);
+    } else {
+      closedCount += 1;
+      const pnl = t.pnlRs ?? 0;
+      realizedPnlRs += pnl;
+      if (bucket) {
+        bucket.closed += 1;
+        bucket.realizedPnlRs = round2(bucket.realizedPnlRs + pnl);
+      }
+      if (pnl > 0) {
+        wins += 1;
+        grossWinRs += pnl;
+        if (bucket) bucket.wins += 1;
+      } else if (pnl < 0) {
+        losses += 1;
+        grossLossRs += Math.abs(pnl);
+        if (bucket) bucket.losses += 1;
+      } else {
+        breakeven += 1;
+      }
+      equity += pnl;
+      if (equity > peak) peak = equity;
+      const dd = peak - equity;
+      if (dd > maxDrawdownRs) maxDrawdownRs = dd;
+    }
+  }
+
+  for (const b of [byStrength.moderate, byStrength.highConviction]) {
+    b.winRatePct = b.closed > 0 ? round2((b.wins / b.closed) * 100) : 0;
+    b.netPnlRs = round2(b.realizedPnlRs + b.unrealizedPnlRs);
+  }
+
+  const winRatePct = closedCount > 0 ? round2((wins / closedCount) * 100) : 0;
+  const avgWinRs = wins > 0 ? round2(grossWinRs / wins) : 0;
+  const avgLossRs = losses > 0 ? round2(grossLossRs / losses) : 0;
+  const profitFactor = grossLossRs > 0 ? round2(grossWinRs / grossLossRs) : (grossWinRs > 0 ? Infinity : 0);
+
+  return {
+    totalTrades: trades.length,
+    openCount,
+    closedCount,
+    wins,
+    losses,
+    breakeven,
+    t1HitCount,
+    winRatePct,
+    realizedPnlRs: round2(realizedPnlRs),
+    unrealizedPnlRs: round2(unrealizedPnlRs),
+    netPnlRs: round2(realizedPnlRs + unrealizedPnlRs),
+    avgWinRs,
+    avgLossRs,
+    profitFactor,
+    maxDrawdownRs: round2(maxDrawdownRs),
+    byStrength,
+  };
+}
+
+function escapeXml(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function xmlCell(value, type = "String", styleId = "Default") {
+  const safeType = type === "Number" && Number.isFinite(Number(value)) ? "Number" : "String";
+  const text = safeType === "Number" ? String(Number(value)) : escapeXml(value ?? "");
+  return `<Cell ss:StyleID="${styleId}"><Data ss:Type="${safeType}">${text}</Data></Cell>`;
+}
+
+export function buildExcelXmlReport({ dateKey, trades = [], stats, livePricesById = {} }) {
+  const s = stats ?? computeMockStats(trades, livePricesById);
+  const summaryRows = [
+    ["EOD Mock Trading Report", dateKey],
+    ["Generated At (IST)", formatIstTime(Date.now())],
+    ["Total Trades", s.totalTrades],
+    ["Open Trades", s.openCount],
+    ["Closed Trades", s.closedCount],
+    ["Wins", s.wins],
+    ["Losses", s.losses],
+    ["Win Rate (%)", s.winRatePct],
+    ["T1 Hit Count", s.t1HitCount],
+    ["Realized P&L (INR)", s.realizedPnlRs],
+    ["Unrealized P&L (INR)", s.unrealizedPnlRs],
+    ["Net P&L (INR)", s.netPnlRs],
+    ["Average Win (INR)", s.avgWinRs],
+    ["Average Loss (INR)", s.avgLossRs],
+    ["Profit Factor", Number.isFinite(s.profitFactor) ? s.profitFactor : "INF"],
+    ["Max Drawdown (INR)", s.maxDrawdownRs],
+  ];
+
+  const summaryXml = summaryRows
+    .map(([k, v], idx) => {
+      const style = idx === 0 ? "Header" : "Default";
+      const valType = typeof v === "number" ? "Number" : "String";
+      const valStyle = idx === 0 ? "Header" : (k.includes("P&L") && typeof v === "number" ? (v >= 0 ? "Profit" : "Loss") : "Default");
+      return `<Row>${xmlCell(k, "String", style)}${xmlCell(v, valType, valStyle)}</Row>`;
+    })
+    .join("\n      ");
+
+  const mod = s.byStrength?.moderate ?? { total: 0, closed: 0, wins: 0, losses: 0, winRatePct: 0, netPnlRs: 0 };
+  const high = s.byStrength?.highConviction ?? { total: 0, closed: 0, wins: 0, losses: 0, winRatePct: 0, netPnlRs: 0 };
+  const breakdownHeader = `<Row>${["Signal Strength Bucket", "Trades", "Closed", "Wins", "Losses", "Win Rate (%)", "Net P&L (INR)"].map((h) => xmlCell(h, "String", "Header")).join("")}</Row>`;
+  const breakdownRowsXml = [
+    ["50-64% (Moderate)", mod],
+    ["65%+ (High-Conviction)", high],
+  ].map(([label, b]) => {
+    const pnlStyle = b.netPnlRs > 0 ? "Profit" : b.netPnlRs < 0 ? "Loss" : "Default";
+    return `<Row>${[
+      xmlCell(label),
+      xmlCell(b.total, "Number"),
+      xmlCell(b.closed, "Number"),
+      xmlCell(b.wins, "Number"),
+      xmlCell(b.losses, "Number"),
+      xmlCell(b.winRatePct, "Number"),
+      xmlCell(b.netPnlRs, "Number", pnlStyle),
+    ].join("")}</Row>`;
+  }).join("\n      ");
+
+  const headers = [
+    "#", "Symbol", "Expiry", "Strike", "Side", "Qty",
+    "Entry Time", "Entry Spot", "Entry Price", "Option SL", "Target 1", "Target 2",
+    "T1 Hit", "Exit Time", "Exit Spot", "Exit Price", "Exit Reason",
+    "Max Price (MFE)", "Min Price (MAE)", "P&L (Pts)", "P&L (INR)",
+    "Strength %", "Signal Bucket", "Trigger", "Status",
+  ];
+
+  const headerXml = `<Row>${headers.map((h) => xmlCell(h, "String", "Header")).join("")}</Row>`;
+
+  const tradeRowsXml = trades.map((t, idx) => {
+    const live = livePricesById[t.id] ?? 0;
+    const { pnlPts, pnlRs } = getTradeLivePnl(t, live);
+    const pnlStyle = pnlRs > 0 ? "Profit" : pnlRs < 0 ? "Loss" : "Default";
+    const cells = [
+      xmlCell(idx + 1, "Number"),
+      xmlCell(t.symbol),
+      xmlCell(t.expiry),
+      xmlCell(t.strike, "Number"),
+      xmlCell(t.side),
+      xmlCell(t.qty, "Number"),
+      xmlCell(formatIstTime(t.entryTime)),
+      xmlCell(t.entrySpot, "Number"),
+      xmlCell(t.entryPrice, "Number"),
+      xmlCell(t.optStop, "Number"),
+      xmlCell(t.optTgt1, "Number"),
+      xmlCell(t.optTgt2, "Number"),
+      xmlCell(t.t1Hit ? "YES" : "NO"),
+      xmlCell(t.exitTime ? formatIstTime(t.exitTime) : "—"),
+      xmlCell(t.exitSpot ?? "—", t.exitSpot != null ? "Number" : "String"),
+      xmlCell(t.exitPrice ?? (live > 0 ? live : "—"), (t.exitPrice ?? live) > 0 ? "Number" : "String"),
+      xmlCell(t.exitReason ?? "OPEN"),
+      xmlCell(t.maxPrice ?? t.entryPrice, "Number"),
+      xmlCell(t.minPrice ?? t.entryPrice, "Number"),
+      xmlCell(pnlPts, "Number", pnlStyle),
+      xmlCell(pnlRs, "Number", pnlStyle),
+      xmlCell(t.strength ?? "—", t.strength != null ? "Number" : "String"),
+      xmlCell(getSignalBucket(t.strength)),
+      xmlCell(t.triggerTitle ?? ""),
+      xmlCell(t.status),
+    ];
+    return `<Row>${cells.join("")}</Row>`;
+  }).join("\n      ");
+
+  return `<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+  <Styles>
+    <Style ss:ID="Default"><Font ss:Size="10"/></Style>
+    <Style ss:ID="Header"><Font ss:Bold="1" ss:Size="10" ss:Color="#FFFFFF"/><Interior ss:Color="#1F2937" ss:Pattern="Solid"/></Style>
+    <Style ss:ID="Profit"><Font ss:Bold="1" ss:Color="#15803D"/></Style>
+    <Style ss:ID="Loss"><Font ss:Bold="1" ss:Color="#B91C1C"/></Style>
+  </Styles>
+  <Worksheet ss:Name="Summary">
+    <Table>
+      <Column ss:Width="170"/>
+      <Column ss:Width="130"/>
+      ${summaryXml}
+      <Row/>
+      ${breakdownHeader}
+      ${breakdownRowsXml}
+    </Table>
+  </Worksheet>
+  <Worksheet ss:Name="Trade Log">
+    <Table>
+      ${headerXml}
+      ${tradeRowsXml}
+    </Table>
+  </Worksheet>
+</Workbook>`;
+}
+
+export function buildCsvReport({ trades = [], livePricesById = {} }) {
+  const esc = (v) => {
+    const str = String(v ?? "");
+    return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+  };
+  const headers = [
+    "#", "Symbol", "Expiry", "Strike", "Side", "Qty",
+    "Entry Time", "Entry Spot", "Entry Price", "Option SL", "Target 1", "Target 2",
+    "T1 Hit", "Exit Time", "Exit Spot", "Exit Price", "Exit Reason",
+    "Max Price (MFE)", "Min Price (MAE)", "P&L (Pts)", "P&L (INR)",
+    "Strength %", "Signal Bucket", "Trigger", "Status",
+  ];
+  const rows = trades.map((t, idx) => {
+    const live = livePricesById[t.id] ?? 0;
+    const { pnlPts, pnlRs } = getTradeLivePnl(t, live);
+    return [
+      idx + 1, t.symbol, t.expiry, t.strike, t.side, t.qty,
+      formatIstTime(t.entryTime), t.entrySpot, t.entryPrice, t.optStop, t.optTgt1, t.optTgt2,
+      t.t1Hit ? "YES" : "NO", t.exitTime ? formatIstTime(t.exitTime) : "", t.exitSpot ?? "",
+      t.exitPrice ?? (live > 0 ? live : ""), t.exitReason ?? "OPEN",
+      t.maxPrice ?? t.entryPrice, t.minPrice ?? t.entryPrice, pnlPts, pnlRs,
+      t.strength ?? "", getSignalBucket(t.strength), t.triggerTitle ?? "", t.status,
+    ].map(esc).join(",");
+  });
+  return [headers.map(esc).join(","), ...rows].join("\n");
+}

@@ -1,0 +1,275 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { strikePitch } from "../utils/parsers.js";
+import { liquidQuote } from "../utils/tradeRules.js";
+import { resolveLockedPlan } from "../utils/breakoutPlan.js";
+import {
+  closeMockTradeManually,
+  computeMockStats,
+  createMockTrade,
+  evaluateMockTradeTick,
+  getTradingDateKey,
+} from "../utils/mockTrading.js";
+
+const SETTINGS_KEY = "mock-trading-settings";
+const LEDGER_PREFIX = "mock-trades-ledger:";
+
+function readStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorage(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch { /* ignore quota/private mode errors */ }
+}
+
+function listLedgerDates(todayKey) {
+  const dates = new Set([todayKey]);
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(LEDGER_PREFIX)) {
+        const d = k.slice(LEDGER_PREFIX.length);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(d)) dates.add(d);
+      }
+    }
+  } catch { /* ignore */ }
+  return Array.from(dates).sort((a, b) => b.localeCompare(a));
+}
+
+export function useMockTrading({
+  instrument,
+  activeExpiry,
+  rows = [],
+  spot = 0,
+  atm = 0,
+  sig = null,
+  breakoutSignals = [],
+  now = Date.now(),
+}) {
+  const todayDateKey = getTradingDateKey(now);
+  const ledgerKey = `${LEDGER_PREFIX}${todayDateKey}`;
+
+  const [trades, setTrades] = useState(() => readStorage(ledgerKey, []));
+  const [selectedDateKey, setSelectedDateKey] = useState(todayDateKey);
+  const [autoMock, setAutoMock] = useState(() => readStorage(SETTINGS_KEY, { autoMock: true, lots: 1 }).autoMock ?? true);
+  const [lots, setLots] = useState(() => readStorage(SETTINGS_KEY, { autoMock: true, lots: 1 }).lots ?? 1);
+  const lastEnteredSignalRef = useRef(null);
+
+  // Persist settings
+  useEffect(() => {
+    writeStorage(SETTINGS_KEY, { autoMock, lots });
+  }, [autoMock, lots]);
+
+  // Persist trades for today
+  useEffect(() => {
+    writeStorage(ledgerKey, trades);
+  }, [ledgerKey, trades]);
+
+  // Derive current active signal & plan whenever a directional signal is generated
+  const activeSignalInfo = useMemo(() => {
+    if (!rows?.length || !(spot > 0)) return null;
+    const activeBreakout = breakoutSignals.find(
+      (s) => (s.strength ?? 0) >= 65 && ["BULLISH_BREAKOUT", "BEARISH_BREAKDOWN", "BULLISH_MOMENTUM", "BEARISH_MOMENTUM"].includes(s.type)
+    );
+    const pitch = strikePitch(rows, spot) || (instrument?.type === "index" ? 50 : 10);
+    const isBull = activeBreakout ? activeBreakout.type.includes("BULLISH") : sig?.rawSignal === "BUY CALL";
+    const isBear = activeBreakout ? activeBreakout.type.includes("BEARISH") : sig?.rawSignal === "BUY PUT";
+    if (!isBull && !isBear) return null;
+
+    const strength = activeBreakout ? activeBreakout.strength : (sig?.strength ?? 0);
+    if (!activeBreakout && strength < 50) return null;
+
+    const itmOffset = 2 * pitch;
+    const recommendedStrike = isBull
+      ? (activeBreakout?.strike ? activeBreakout.strike - pitch : atm - itmOffset)
+      : (activeBreakout?.strike ? activeBreakout.strike + pitch : atm + itmOffset);
+    const side = isBull ? "CE" : "PE";
+    const row = rows.find((r) => r.strikePrice === recommendedStrike);
+    const leg = row?.[side];
+    const quote = liquidQuote(leg);
+    const ltp = leg?.lastPrice ?? 0;
+    const entryOpt = ltp > 0 ? ltp : (quote.ask ?? 0);
+    if (!row || !(entryOpt > 0)) return null;
+
+    const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}`;
+    const plan = resolveLockedPlan(null, {
+      hasAction: true,
+      signalKey,
+      isBull,
+      spot,
+      pitch,
+      ltp,
+      ask: quote.ask ?? 0,
+      estDelta: 0.75,
+      now,
+    });
+
+    return {
+      signalKey,
+      symbol: instrument.symbol,
+      expiry: activeExpiry ?? "Near",
+      side,
+      strike: recommendedStrike,
+      lotSize: instrument.lot ?? 1,
+      strength,
+      triggerTitle: activeBreakout?.title ?? sig?.reason ?? "Directional Signal",
+      plan,
+    };
+  }, [rows, spot, atm, sig, breakoutSignals, instrument, activeExpiry, now]);
+
+  // Reset cooldown ref when signal disappears
+  useEffect(() => {
+    if (!activeSignalInfo) {
+      lastEnteredSignalRef.current = null;
+    }
+  }, [activeSignalInfo]);
+
+  // Auto-enter mock trade whenever Auto-Mock is ON and a signal is generated
+  useEffect(() => {
+    if (!autoMock || !activeSignalInfo) return;
+    const { signalKey } = activeSignalInfo;
+    if (lastEnteredSignalRef.current === signalKey) return;
+
+    setTrades((prev) => {
+      const alreadyOpen = prev.some((t) => t.status === "OPEN" && t.signalKey === signalKey);
+      if (alreadyOpen) return prev;
+      lastEnteredSignalRef.current = signalKey;
+      const trade = createMockTrade({
+        ...activeSignalInfo,
+        lots,
+        now,
+      });
+      return [trade, ...prev];
+    });
+  }, [autoMock, activeSignalInfo, lots, now]);
+
+  // Map live option prices for all open trades matching current symbol & expiry
+  const livePricesById = useMemo(() => {
+    const map = {};
+    for (const t of trades) {
+      if (t.status !== "OPEN") continue;
+      if (t.symbol !== instrument?.symbol) continue;
+      if (activeExpiry && t.expiry !== activeExpiry) continue;
+      const leg = rows.find((r) => r.strikePrice === t.strike)?.[t.side];
+      const quote = liquidQuote(leg);
+      const live = quote.bid > 0 ? quote.bid : (leg?.lastPrice ?? 0);
+      if (live > 0) map[t.id] = live;
+    }
+    return map;
+  }, [trades, rows, instrument?.symbol, activeExpiry]);
+
+  // Evaluate open trades tick-by-tick for SL / T1-Trail / T2 / 40-min Time Stop
+  useEffect(() => {
+    if (!rows?.length || !(spot > 0)) return;
+    setTrades((prev) => {
+      let changed = false;
+      const next = prev.map((t) => {
+        if (t.status !== "OPEN") return t;
+        if (t.symbol !== instrument?.symbol) return t;
+        if (activeExpiry && t.expiry !== activeExpiry) return t;
+        const leg = rows.find((r) => r.strikePrice === t.strike)?.[t.side];
+        const quote = liquidQuote(leg);
+        const liveOptionPrice = quote.bid > 0 ? quote.bid : (leg?.lastPrice ?? 0);
+        const updated = evaluateMockTradeTick(t, { spot, liveOptionPrice, now });
+        if (updated !== t) changed = true;
+        return updated;
+      });
+      return changed ? next : prev;
+    });
+  }, [rows, spot, instrument?.symbol, activeExpiry, now]);
+
+  const placeManualMockTrade = useCallback(() => {
+    if (!activeSignalInfo) return false;
+    const trade = createMockTrade({
+      ...activeSignalInfo,
+      lots,
+      now: Date.now(),
+    });
+    setTrades((prev) => [trade, ...prev]);
+    return true;
+  }, [activeSignalInfo, lots]);
+
+  const closeTrade = useCallback((tradeId) => {
+    const ts = Date.now();
+    setTrades((prev) =>
+      prev.map((t) => {
+        if (t.id !== tradeId || t.status !== "OPEN") return t;
+        const live = livePricesById[t.id] ?? 0;
+        return closeMockTradeManually(t, {
+          spot: t.symbol === instrument?.symbol ? spot : t.entrySpot,
+          liveOptionPrice: live,
+          reason: "MANUAL_EXIT",
+          now: ts,
+        });
+      })
+    );
+  }, [livePricesById, instrument?.symbol, spot]);
+
+  const squareOffAllEod = useCallback(() => {
+    const ts = Date.now();
+    setTrades((prev) =>
+      prev.map((t) => {
+        if (t.status !== "OPEN") return t;
+        const live = livePricesById[t.id] ?? 0;
+        return closeMockTradeManually(t, {
+          spot: t.symbol === instrument?.symbol ? spot : t.entrySpot,
+          liveOptionPrice: live,
+          reason: "EOD_SQUARE_OFF",
+          now: ts,
+        });
+      })
+    );
+  }, [livePricesById, instrument?.symbol, spot]);
+
+  const clearTodayTrades = useCallback(() => {
+    setTrades([]);
+    lastEnteredSignalRef.current = null;
+  }, []);
+
+  const stats = useMemo(() => computeMockStats(trades, livePricesById), [trades, livePricesById]);
+
+  const dailySummaries = useMemo(() => {
+    const dates = listLedgerDates(todayDateKey);
+    return dates.map((d) => {
+      const dayTrades = d === todayDateKey ? trades : readStorage(`${LEDGER_PREFIX}${d}`, []);
+      const dayStats = d === todayDateKey ? stats : computeMockStats(dayTrades, {});
+      return {
+        dateKey: d,
+        isToday: d === todayDateKey,
+        trades: dayTrades,
+        stats: dayStats,
+      };
+    });
+  }, [todayDateKey, trades, stats]);
+
+  const activeDayEntry = dailySummaries.find((d) => d.dateKey === selectedDateKey) ?? dailySummaries[0];
+
+  return {
+    dateKey: activeDayEntry?.dateKey ?? todayDateKey,
+    todayDateKey,
+    selectedDateKey: activeDayEntry?.dateKey ?? todayDateKey,
+    setSelectedDateKey,
+    isViewingToday: (activeDayEntry?.dateKey ?? todayDateKey) === todayDateKey,
+    trades: activeDayEntry?.trades ?? trades,
+    todayTrades: trades,
+    stats: activeDayEntry?.stats ?? stats,
+    todayStats: stats,
+    dailySummaries,
+    livePricesById,
+    autoMock,
+    setAutoMock,
+    lots,
+    setLots,
+    activeSignalInfo,
+    placeManualMockTrade,
+    closeTrade,
+    squareOffAllEod,
+    clearTodayTrades,
+  };
+}

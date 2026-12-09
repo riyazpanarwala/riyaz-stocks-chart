@@ -1,0 +1,149 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildCsvReport,
+  buildExcelXmlReport,
+  closeMockTradeManually,
+  computeMockStats,
+  createMockTrade,
+  evaluateMockTradeTick,
+} from "../../src/components/OptionChainNew/utils/mockTrading.js";
+
+const samplePlan = {
+  entrySpot: 24100,
+  entryOptionPrice: 200,
+  spotStop: 24075,
+  spotTgt1: 24138,
+  spotTgt2: 24155,
+  optStop: 181,
+  optTgt1: 228,
+  optTgt2: 241,
+};
+
+test("evaluateMockTradeTick closes on STOP_LOSS when stop is breached", () => {
+  const trade = createMockTrade({
+    signalKey: "NIFTY|12-DEC|CE|24000",
+    symbol: "NIFTY",
+    expiry: "12-DEC",
+    side: "CE",
+    strike: 24000,
+    lotSize: 65,
+    lots: 1,
+    plan: samplePlan,
+    strength: 75,
+    triggerTitle: "Bullish Breakout",
+    now: 1000,
+  });
+
+  const closed = evaluateMockTradeTick(trade, { spot: 24074, liveOptionPrice: 180, now: 2000 });
+  assert.equal(closed.status, "CLOSED");
+  assert.equal(closed.exitReason, "STOP_LOSS");
+  assert.equal(closed.exitPrice, 180);
+  assert.equal(closed.pnlPts, -20);
+  assert.equal(closed.pnlRs, -1300);
+});
+
+test("evaluateMockTradeTick activates breakeven trail after T1 and exits at TARGET_2 or BREAKEVEN_TRAIL", () => {
+  const trade = createMockTrade({
+    signalKey: "NIFTY|12-DEC|CE|24000",
+    symbol: "NIFTY",
+    expiry: "12-DEC",
+    side: "CE",
+    strike: 24000,
+    lotSize: 50,
+    lots: 2,
+    plan: samplePlan,
+    now: 1000,
+  });
+
+  const afterT1 = evaluateMockTradeTick(trade, { spot: 24140, liveOptionPrice: 230, now: 2000 });
+  assert.equal(afterT1.status, "OPEN");
+  assert.equal(afterT1.t1Hit, true);
+  assert.equal(afterT1.trailingStop, 200);
+  assert.equal(afterT1.maxPrice, 230);
+
+  const afterT2 = evaluateMockTradeTick(afterT1, { spot: 24156, liveOptionPrice: 242, now: 3000 });
+  assert.equal(afterT2.status, "CLOSED");
+  assert.equal(afterT2.exitReason, "TARGET_2");
+  assert.equal(afterT2.pnlPts, 42);
+  assert.equal(afterT2.pnlRs, 4200);
+
+  const trailedOut = evaluateMockTradeTick(afterT1, { spot: 24098, liveOptionPrice: 199, now: 3000 });
+  assert.equal(trailedOut.status, "CLOSED");
+  assert.equal(trailedOut.exitReason, "BREAKEVEN_TRAIL");
+  assert.equal(trailedOut.pnlPts, -1);
+});
+
+test("evaluateMockTradeTick closes on 40-minute time stop", () => {
+  const trade = createMockTrade({
+    signalKey: "SENSEX|10-DEC|PE|85100",
+    symbol: "SENSEX",
+    expiry: "10-DEC",
+    side: "PE",
+    strike: 85100,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 84850,
+      entryOptionPrice: 500,
+      spotStop: 84895,
+      spotTgt1: 84780,
+      spotTgt2: 84750,
+      optStop: 465,
+      optTgt1: 550,
+      optTgt2: 575,
+    },
+    now: 0,
+  });
+
+  const closed = evaluateMockTradeTick(trade, {
+    spot: 84840,
+    liveOptionPrice: 510,
+    now: 40 * 60000,
+  });
+  assert.equal(closed.status, "CLOSED");
+  assert.equal(closed.exitReason, "TIME_STOP_40M");
+  assert.equal(closed.pnlPts, 10);
+  assert.equal(closed.pnlRs, 200);
+});
+
+test("computeMockStats and Excel/CSV report builders produce valid EOD output", () => {
+  const t1 = closeMockTradeManually(
+    createMockTrade({
+      signalKey: "A", symbol: "NIFTY", expiry: "12-DEC", side: "CE", strike: 24000,
+      lotSize: 50, lots: 1, plan: samplePlan, strength: 75, triggerTitle: "Breakout & Short Covering", now: 1000,
+    }),
+    { spot: 24150, liveOptionPrice: 240, reason: "TARGET_2", now: 5000 }
+  );
+  const t2 = closeMockTradeManually(
+    createMockTrade({
+      signalKey: "B", symbol: "SENSEX", expiry: "10-DEC", side: "PE", strike: 85100,
+      lotSize: 20, lots: 1, plan: samplePlan, strength: 55, triggerTitle: "Breakdown", now: 6000,
+    }),
+    { spot: 24070, liveOptionPrice: 180, reason: "STOP_LOSS", now: 9000 }
+  );
+
+  const stats = computeMockStats([t1, t2]);
+  assert.equal(stats.totalTrades, 2);
+  assert.equal(stats.wins, 1);
+  assert.equal(stats.losses, 1);
+  assert.equal(stats.winRatePct, 50);
+  assert.equal(stats.realizedPnlRs, 1600);
+  assert.equal(stats.maxDrawdownRs, 400);
+  assert.equal(stats.byStrength.highConviction.netPnlRs, 2000);
+  assert.equal(stats.byStrength.moderate.netPnlRs, -400);
+
+  const xls = buildExcelXmlReport({ dateKey: "2026-12-09", trades: [t1, t2], stats });
+  assert.ok(xls.includes("<?mso-application progid=\"Excel.Sheet\"?>"));
+  assert.ok(xls.includes("Worksheet ss:Name=\"Summary\""));
+  assert.ok(xls.includes("Worksheet ss:Name=\"Trade Log\""));
+  assert.ok(xls.includes("50-64% (Moderate)"));
+  assert.ok(xls.includes("65%+ (High-Conviction)"));
+  assert.ok(xls.includes("Breakout &amp; Short Covering"));
+
+  const csv = buildCsvReport({ trades: [t1, t2] });
+  assert.ok(csv.includes("NIFTY,12-DEC,24000,CE,50"));
+  assert.ok(csv.includes("65%+ (High-Conviction)"));
+  assert.ok(csv.includes("50-64% (Moderate)"));
+  assert.ok(csv.includes("SENSEX,10-DEC,85100,PE,20"));
+});
