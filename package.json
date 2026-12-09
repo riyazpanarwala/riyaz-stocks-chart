@@ -13,6 +13,7 @@
     "backtest": "node scripts/backtest.mjs",
     "paperTrade": "node scripts/paperTrade.mjs",
     "scan": "node scripts/scan.mjs",
+    "scan:weekly-rsi": "node --env-file-if-exists=.env scripts/scanNifty500WeeklyRsi.mjs",
     "signal": "node scripts/generateSignal.mjs",
     "fetchData": "node scripts/fetchData.mjs",
     "lint": "eslint src/",
