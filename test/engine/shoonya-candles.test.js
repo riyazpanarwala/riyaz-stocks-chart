@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import axios from "axios";
 import { getShoonyaCandlesAction } from "../../src/app/actions/shoonyaCandles.js";
 import { resolveUniverseInstrument } from "../../src/engine/config/stocksUniverse.js";
+import { buildShoonyaBody } from "../../src/lib/server/shoonyaHttp.js";
 
 function makeDailyShoonyaRows(count) {
   const rows = [];
@@ -206,4 +207,16 @@ test("Nifty 500 symbols with '&' or incomplete Shoonya history resolve to valid 
     const resolved = resolveUniverseInstrument(symbol, { exchange: "NSE" });
     assert.equal(resolved.instrumentKey, expectedKey);
   }
+});
+
+test("buildShoonyaBody escapes '&' as \\u0026 with and without jKey", () => {
+  const withKey = buildShoonyaBody({ uid: "U1", stext: "M&M 1200 CE" }, "TOK123");
+  assert.ok(withKey.startsWith("jData={"));
+  assert.ok(!withKey.includes("M&M"));
+  const params = new URLSearchParams(withKey);
+  assert.equal(params.get("jKey"), "TOK123");
+  assert.deepEqual(JSON.parse(params.get("jData")), { uid: "U1", stext: "M&M 1200 CE" });
+
+  const withoutKey = buildShoonyaBody({ code: "A&B", checksum: "abc" });
+  assert.equal(withoutKey, 'jData={"code":"A\\u0026B","checksum":"abc"}');
 });

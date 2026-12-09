@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildShoonyaBody } from "../../../lib/server/shoonyaHttp.js";
 
 const SHOONYA_API = "https://api.shoonya.com/NorenWClientAPI";
 
@@ -35,7 +36,7 @@ function formatShoonyaExpiryTag(expiry) {
 }
 
 async function searchShoonya(uid, accessToken, stext, exch = "NFO") {
-  const body = `jData=${JSON.stringify({ uid, exch, stext })}&jKey=${encodeURIComponent(accessToken)}`;
+  const body = buildShoonyaBody({ uid, exch, stext }, accessToken);
   const response = await fetch(`${SHOONYA_API}/SearchScrip`, {
     method: "POST",
     headers: { "Content-Type": "text/plain", Accept: "application/json" },
@@ -123,14 +124,17 @@ async function getTimePriceSeries({ uid, accessToken, token, intervalId, exch = 
   const windowDays = intervalId === "1m" ? 3 : intervalId === "3m" || intervalId === "5m" ? 7 : 30;
   const startTime = endTime - windowDays * 24 * 60 * 60;
 
-  const body = `jData=${JSON.stringify({
-    uid,
-    exch,
-    token: String(token),
-    st: String(startTime),
-    et: String(endTime),
-    intrv,
-  })}&jKey=${encodeURIComponent(accessToken)}`;
+  const body = buildShoonyaBody(
+    {
+      uid,
+      exch,
+      token: String(token),
+      st: String(startTime),
+      et: String(endTime),
+      intrv,
+    },
+    accessToken,
+  );
 
   const response = await fetch(`${SHOONYA_API}/TPSeries`, {
     method: "POST",

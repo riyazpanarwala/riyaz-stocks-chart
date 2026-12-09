@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getUpstoxCandlesAction } from "./upstox.js";
 import { getFinanceDataAction } from "./finance.js";
+import { buildShoonyaBody } from "../../lib/server/shoonyaHttp.js";
 
 const SHOONYA_API = "https://api.shoonya.com/NorenWClientAPI";
 
@@ -122,10 +123,7 @@ function resolveYahooSymbol(instrumentKey) {
 }
 
 async function callShoonya(endpoint, payload, accessToken, timeoutMs = 15000) {
-  // Shoonya expects raw JSON after jData= (percent-encoding '{' returns HTTP 400),
-  // so escape '&' inside JSON as \u0026 to avoid splitting the form body on M&M/ARE&M.
-  const serializedPayload = JSON.stringify(payload).replace(/&/g, "\\u0026");
-  const body = `jData=${serializedPayload}&jKey=${encodeURIComponent(accessToken)}`;
+  const body = buildShoonyaBody(payload, accessToken);
   const response = await fetch(`${SHOONYA_API}/${endpoint}`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },

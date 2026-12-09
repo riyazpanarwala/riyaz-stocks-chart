@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import { buildShoonyaBody } from "../../../lib/server/shoonyaHttp.js";
 
 export const runtime = "nodejs";
 
@@ -34,7 +35,7 @@ export async function POST(request) {
   }
 
   const checksum = createHash("sha256").update(`${clientId}${secretCode}${code.trim()}`).digest("hex");
-  const body = `jData=${JSON.stringify({ code: code.trim(), checksum })}`;
+  const body = buildShoonyaBody({ code: code.trim(), checksum });
   try {
     const response = await fetch("https://api.shoonya.com/NorenWClientAPI/GenAcsTok", {
       method: "POST",
