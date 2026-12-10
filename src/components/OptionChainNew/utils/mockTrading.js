@@ -141,10 +141,12 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
   }
 
   // Check Target 1 hit to activate breakeven trailing stop
+  // Use live option price when available; fall back to spot only when option quote is unavailable
   if (!next.t1Hit) {
-    const spotHitT1 = hasSpot && (isBull ? spot >= next.spotTgt1 : spot <= next.spotTgt1);
-    const optHitT1 = hasOpt && liveOptionPrice >= next.optTgt1;
-    if (spotHitT1 || optHitT1) {
+    const hitT1 = hasOpt
+      ? liveOptionPrice >= next.optTgt1
+      : (hasSpot && (isBull ? spot >= next.spotTgt1 : spot <= next.spotTgt1));
+    if (hitT1) {
       next = {
         ...next,
         t1Hit: true,
@@ -156,9 +158,10 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
 
   // 1. Stop loss (or breakeven trailing stop if T1 was already hit)
   if (!next.t1Hit) {
-    const spotStopped = hasSpot && (isBull ? spot <= next.spotStop : spot >= next.spotStop);
-    const optStopped = hasOpt && liveOptionPrice <= next.optStop;
-    if (spotStopped || optStopped) {
+    const hitSl = hasOpt
+      ? liveOptionPrice <= next.optStop
+      : (hasSpot && (isBull ? spot <= next.spotStop : spot >= next.spotStop));
+    if (hitSl) {
       return closeMockTradeManually(next, {
         spot,
         liveOptionPrice: hasOpt ? liveOptionPrice : next.optStop,
@@ -176,9 +179,10 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
   }
 
   // 2. Target 2 hit
-  const spotHitT2 = hasSpot && (isBull ? spot >= next.spotTgt2 : spot <= next.spotTgt2);
-  const optHitT2 = hasOpt && liveOptionPrice >= next.optTgt2;
-  if (spotHitT2 || optHitT2) {
+  const hitT2 = hasOpt
+    ? liveOptionPrice >= next.optTgt2
+    : (hasSpot && (isBull ? spot >= next.spotTgt2 : spot <= next.spotTgt2));
+  if (hitT2) {
     return closeMockTradeManually(next, {
       spot,
       liveOptionPrice: hasOpt ? liveOptionPrice : next.optTgt2,

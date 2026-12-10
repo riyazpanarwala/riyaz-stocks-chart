@@ -199,3 +199,31 @@ test("evaluateMockTradeTick ignores spot-sized option price leaks like 84589.1 o
   assert.equal(ticked.maxPrice, 311.9);
   assert.equal(ticked.exitPrice, null);
 });
+
+test("evaluateMockTradeTick does not exit STOP_LOSS when option price is profitable above optStop", () => {
+  const trade = createMockTrade({
+    signalKey: "SENSEX|10-DEC-2026|PE|84600",
+    symbol: "SENSEX",
+    expiry: "10-DEC-2026",
+    side: "PE",
+    strike: 84600,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 84387,
+      entryOptionPrice: 306.4,
+      spotStop: 84432,
+      spotTgt1: 84319,
+      spotTgt2: 84288,
+      optStop: 273,
+      optTgt1: 357,
+      optTgt2: 381,
+    },
+    now: 1000,
+  });
+
+  // Even though spot moved above spotStop (84433 >= 84432), option price is 314.1 (> entry 306.4 and > optStop 273)
+  const ticked = evaluateMockTradeTick(trade, { spot: 84433, liveOptionPrice: 314.1, now: 2000 });
+  assert.equal(ticked.status, "OPEN");
+  assert.equal(ticked.exitReason, null);
+});
