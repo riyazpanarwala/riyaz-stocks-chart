@@ -847,6 +847,7 @@ export default function ScreenerClient() {
                         ? "Insufficient Data"
                         : "Consolidation / Low Trend Momentum",
               performance: perf,
+              breakoutSetup: res.data.breakoutSetup || null,
               risk: sig.risk || null,
               timestamp: sig.timestamp,
             };
@@ -925,12 +926,17 @@ export default function ScreenerClient() {
     let exit = 0;
     let wait = 0;
     let avoid = 0;
+    let breakout = 0;
 
     for (const r of results) {
       if (r.signal === "BUY") buy++;
       else if (r.signal === "EXIT") exit++;
       else if (r.action === "AVOID") avoid++;
       else wait++;
+
+      if (r.breakoutSetup?.isBreakout || r.breakoutSetup?.isSqueezeWatch) {
+        breakout++;
+      }
     }
 
     return {
@@ -939,14 +945,16 @@ export default function ScreenerClient() {
       exit,
       wait,
       avoid,
+      breakout,
     };
   }, [results]);
 
   // Filtered Results
   const filteredResults = useMemo(() => {
-    return results.filter((item) => {
+    const filtered = results.filter((item) => {
       // 1. Filter Tab
       if (activeFilter === "BUY" && item.signal !== "BUY") return false;
+      if (activeFilter === "BREAKOUT" && !item.breakoutSetup?.isBreakout && !item.breakoutSetup?.isSqueezeWatch) return false;
       if (activeFilter === "EXIT" && item.signal !== "EXIT") return false;
       if (activeFilter === "WAIT" && (item.signal === "BUY" || item.signal === "EXIT" || item.action === "AVOID")) return false;
       if (activeFilter === "AVOID" && item.action !== "AVOID") return false;
@@ -961,6 +969,12 @@ export default function ScreenerClient() {
 
       return true;
     });
+
+    if (activeFilter === "BREAKOUT") {
+      return [...filtered].sort((a, b) => (b.breakoutSetup?.score ?? 0) - (a.breakoutSetup?.score ?? 0));
+    }
+
+    return filtered;
   }, [results, activeFilter, searchQuery]);
 
   /**
@@ -982,6 +996,8 @@ export default function ScreenerClient() {
       "RSI (14)",
       "Status",
       "Reason",
+      "Breakout Stage",
+      "Breakout Score",
       "Stop Loss",
       "Target 1",
       "Target 2",
@@ -1009,13 +1025,15 @@ export default function ScreenerClient() {
       item.rsi != null ? item.rsi.toFixed(1) : "",
       item.status || "",
       item.reason || "",
+      item.breakoutSetup?.setupStage || "",
+      item.breakoutSetup?.score ?? "",
       item.risk?.stopLoss != null ? Number(item.risk.stopLoss).toFixed(2) : "",
       item.risk?.target1 != null ? Number(item.risk.target1).toFixed(2) : "",
       item.risk?.target2 != null ? Number(item.risk.target2).toFixed(2) : "",
       item.timestamp || "",
     ]);
 
-    const numericColumns = new Set([2, 6, 7, 8, 9, 12, 13, 14]);
+    const numericColumns = new Set([2, 6, 7, 8, 9, 13, 14, 15, 16]);
     const csvContent = [
       headers.map((h) => escapeCsv(h, false)).join(","),
       ...rows.map((row) =>
@@ -1309,6 +1327,15 @@ export default function ScreenerClient() {
             <button
               type="button"
               role="tab"
+              aria-selected={activeFilter === "BREAKOUT"}
+              className={`filter-tab-btn ${activeFilter === "BREAKOUT" ? "active" : ""}`}
+              onClick={() => setActiveFilter("BREAKOUT")}
+            >
+              ⚡ Breakouts ({metrics.breakout})
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeFilter === "EXIT"}
               className={`filter-tab-btn ${activeFilter === "EXIT" ? "active" : ""}`}
               onClick={() => setActiveFilter("EXIT")}
@@ -1505,7 +1532,23 @@ export default function ScreenerClient() {
                                   : ""
                           }`}
                         >
-                          {row.reason}
+                          {row.breakoutSetup?.isBreakout && (
+                            <span
+                              className="badge-breakout badge-breakout-confirmed"
+                              title={row.breakoutSetup.reasons?.join(" • ")}
+                            >
+                              <FiZap size={11} /> BREAKOUT ({row.breakoutSetup.score})
+                            </span>
+                          )}
+                          {row.breakoutSetup?.isSqueezeWatch && (
+                            <span
+                              className="badge-breakout badge-breakout-squeeze"
+                              title={row.breakoutSetup.reasons?.join(" • ")}
+                            >
+                              🎯 SQUEEZE ({row.breakoutSetup.score})
+                            </span>
+                          )}
+                          <span>{row.reason}</span>
                         </div>
                       </td>
 

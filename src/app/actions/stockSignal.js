@@ -154,6 +154,7 @@ export async function getStockSignalAction({
       candleStatus: result.candleStatus,
       signal: result.signal,
       signalPerformance: result.signalPerformance,
+      breakoutSetup: result.breakoutSetup,
       liveCandle: result.liveCandle,
       formattedAnalysis: formatCompactAnalysis(result),
       formattedTimestamp: formatIstTimestamp(result.signal.timestamp),

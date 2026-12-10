@@ -1,4 +1,5 @@
 export { generateSignal, generateSignalAtIndex, generateSignals, trackSignalPerformance } from "./strategy/signalEngine.js";
+export { evaluateBreakoutSetup, evaluateBreakoutAtIndex, DEFAULT_BREAKOUT_CONFIG, mergeBreakoutConfig } from "./strategy/breakoutStrategy.js";
 export { getHistoricalCandles, getIntradayCandles, createUpstoxClient } from "./api/upstox.js";
 export { downloadHistoricalDataset } from "./data/downloader.js";
 export { normalizeCandles, validateCandles } from "./data/candleValidator.js";

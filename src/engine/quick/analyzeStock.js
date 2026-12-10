@@ -3,6 +3,7 @@ import { downloadHistoricalDataset } from "../data/downloader.js";
 import { getIntradayCandles } from "../api/upstox.js";
 import { constructDailyCandleFromIntraday, mergeLiveDailyCandle } from "../data/liveCandle.js";
 import { generateSignal, trackSignalPerformance } from "../strategy/signalEngine.js";
+import { evaluateBreakoutSetup } from "../strategy/breakoutStrategy.js";
 
 const formatDate = (date) => date.toISOString().slice(0, 10);
 
@@ -135,10 +136,14 @@ export async function analyzeStock(symbolOrKey, options = {}) {
     }
   }
 
+  const breakoutSetup = analysisCandles.length > 0
+    ? evaluateBreakoutSetup(analysisCandles, { config: options.breakoutConfig })
+    : null;
+
   const candleStatus = liveCandle
     ? liveCandle.isPartial ? "LIVE_PARTIAL" : "INTRADAY_SESSION_COMPLETE"
     : "HISTORICAL_ONLY";
-  return { instrument, timeframe: settings.timeframe, range, datasetMetadata: dataset.metadata, candles: analysisCandles, liveCandle, liveMerge, liveError, candleStatus, signal, signalPerformance };
+  return { instrument, timeframe: settings.timeframe, range, datasetMetadata: dataset.metadata, candles: analysisCandles, liveCandle, liveMerge, liveError, candleStatus, signal, signalPerformance, breakoutSetup };
 }
 
 const value = (number, digits = 2) => number == null ? "N/A" : Number(number).toFixed(digits);
