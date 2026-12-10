@@ -60,7 +60,8 @@ test("evaluateMockTradeTick activates breakeven trail after T1 and exits at TARG
   const afterT1 = evaluateMockTradeTick(trade, { spot: 24140, liveOptionPrice: 230, now: 2000 });
   assert.equal(afterT1.status, "OPEN");
   assert.equal(afterT1.t1Hit, true);
-  assert.equal(afterT1.trailingStop, 200);
+  // 200 + (228 - 200) * 0.4 = 211.2
+  assert.equal(afterT1.trailingStop, 211.2);
   assert.equal(afterT1.maxPrice, 230);
 
   const afterT2 = evaluateMockTradeTick(afterT1, { spot: 24156, liveOptionPrice: 242, now: 3000 });
@@ -69,10 +70,10 @@ test("evaluateMockTradeTick activates breakeven trail after T1 and exits at TARG
   assert.equal(afterT2.pnlPts, 42);
   assert.equal(afterT2.pnlRs, 4200);
 
-  const trailedOut = evaluateMockTradeTick(afterT1, { spot: 24098, liveOptionPrice: 199, now: 3000 });
+  const trailedOut = evaluateMockTradeTick(afterT1, { spot: 24098, liveOptionPrice: 210, now: 3000 });
   assert.equal(trailedOut.status, "CLOSED");
-  assert.equal(trailedOut.exitReason, "BREAKEVEN_TRAIL");
-  assert.equal(trailedOut.pnlPts, -1);
+  assert.equal(trailedOut.exitReason, "PROFIT_LOCK_TRAIL");
+  assert.equal(trailedOut.pnlPts, 10);
 });
 
 test("evaluateMockTradeTick closes on 40-minute time stop", () => {
@@ -166,10 +167,28 @@ test("canAutoEnterMockTrade enforces at most one open trade at a time across str
   assert.equal(canAutoEnterMockTrade([openCe], "SENSEX|10-DEC-2026|CE|84500", "SENSEX|10-DEC-2026|CE|84400"), false);
   assert.equal(canAutoEnterMockTrade([openCe], "SENSEX|10-DEC-2026|PE|84600", null), false);
 
-  // Once closed, a new signalKey can enter, but the same signalKey still respects cooldown
+  // Once closed, a new signalKey must wait 5m after a win (and 10m after STOP_LOSS)
   const closedCe = closeMockTradeManually(openCe, { spot: 84700, liveOptionPrice: 240, reason: "TARGET_2", now: 2000 });
-  assert.equal(canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|CE|84400", "SENSEX|10-DEC-2026|CE|84400"), false);
-  assert.equal(canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|CE|84500", "SENSEX|10-DEC-2026|CE|84400"), true);
+  assert.equal(canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|CE|84500", "SENSEX|10-DEC-2026|CE|84400", { now: 60_000 }), false);
+  assert.equal(canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|CE|84400", "SENSEX|10-DEC-2026|CE|84400", { now: 6 * 60_000 }), false);
+  assert.equal(canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|CE|84500", "SENSEX|10-DEC-2026|CE|84400", { now: 6 * 60_000 }), true);
+
+  // After STOP_LOSS, requires 10m cooldown
+  const stopped = closeMockTradeManually(openCe, { spot: 84300, liveOptionPrice: 170, reason: "STOP_LOSS", now: 2000 });
+  assert.equal(canAutoEnterMockTrade([stopped], "SENSEX|10-DEC-2026|CE|84500", null, { now: 8 * 60_000 }), false);
+  assert.equal(canAutoEnterMockTrade([stopped], "SENSEX|10-DEC-2026|CE|84500", null, { now: 11 * 60_000 }), true);
+
+  // 3 consecutive losses pause auto-trading for the day
+  const threeLosses = [1, 2, 3].map((i) =>
+    closeMockTradeManually(
+      createMockTrade({
+        signalKey: `K${i}`, symbol: "SENSEX", expiry: "10-DEC-2026", side: "CE", strike: 84400 + i * 100,
+        lotSize: 20, lots: 1, plan: samplePlan, now: i * 1000,
+      }),
+      { spot: 84300, liveOptionPrice: 170, reason: "STOP_LOSS", now: i * 1000 + 500 }
+    )
+  );
+  assert.equal(canAutoEnterMockTrade(threeLosses, "SENSEX|10-DEC-2026|PE|84800", null, { now: 60 * 60_000 }), false);
 });
 
 test("evaluateMockTradeTick ignores spot-sized option price leaks like 84589.1 on a 311.9 option", () => {

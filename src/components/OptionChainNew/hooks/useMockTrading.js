@@ -139,7 +139,7 @@ export function useMockTrading({
     if (lastEnteredSignalRef.current === signalKey) return;
 
     setTrades((prev) => {
-      if (!canAutoEnterMockTrade(prev, signalKey, lastEnteredSignalRef.current)) return prev;
+      if (!canAutoEnterMockTrade(prev, signalKey, lastEnteredSignalRef.current, { now })) return prev;
       lastEnteredSignalRef.current = signalKey;
       const trade = createMockTrade({
         ...activeSignalInfo,

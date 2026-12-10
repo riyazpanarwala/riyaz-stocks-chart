@@ -37,10 +37,47 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
-export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalKey = null) {
+export const DEFAULT_AUTO_LIMITS = {
+  maxDailyAutoTrades: 6,
+  maxConsecutiveLosses: 3,
+  cooldownMs: 5 * 60_000,
+  stopLossCooldownMs: 10 * 60_000,
+};
+
+export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalKey = null, options = {}) {
   if (!signalKey) return false;
   if (trades.some((t) => t.status === "OPEN")) return false;
   if (lastEnteredSignalKey === signalKey) return false;
+
+  const {
+    now = Date.now(),
+    maxDailyAutoTrades = DEFAULT_AUTO_LIMITS.maxDailyAutoTrades,
+    maxConsecutiveLosses = DEFAULT_AUTO_LIMITS.maxConsecutiveLosses,
+    cooldownMs = DEFAULT_AUTO_LIMITS.cooldownMs,
+    stopLossCooldownMs = DEFAULT_AUTO_LIMITS.stopLossCooldownMs,
+  } = options;
+
+  if (trades.length >= maxDailyAutoTrades) return false;
+
+  const closed = trades
+    .filter((t) => t.status === "CLOSED")
+    .sort((a, b) => (b.exitTime ?? b.entryTime ?? 0) - (a.exitTime ?? a.entryTime ?? 0));
+
+  if (closed.length > 0) {
+    const latest = closed[0];
+    const waitMs = latest.exitReason === "STOP_LOSS" ? stopLossCooldownMs : cooldownMs;
+    if (Number.isFinite(latest.exitTime) && now - latest.exitTime < waitMs) {
+      return false;
+    }
+
+    let consecutiveLosses = 0;
+    for (const t of closed) {
+      if ((t.pnlRs ?? 0) < 0) consecutiveLosses += 1;
+      else break;
+    }
+    if (consecutiveLosses >= maxConsecutiveLosses) return false;
+  }
+
   return true;
 }
 
@@ -140,23 +177,26 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
     }
   }
 
-  // Check Target 1 hit to activate breakeven trailing stop
+  // Check Target 1 hit to activate profit-lock trailing stop (+40% of T1 gain)
   // Use live option price when available; fall back to spot only when option quote is unavailable
   if (!next.t1Hit) {
     const hitT1 = hasOpt
       ? liveOptionPrice >= next.optTgt1
       : (hasSpot && (isBull ? spot >= next.spotTgt1 : spot <= next.spotTgt1));
     if (hitT1) {
+      const profitLock = next.optTgt1 > next.entryPrice
+        ? round2(next.entryPrice + (next.optTgt1 - next.entryPrice) * 0.4)
+        : next.entryPrice;
       next = {
         ...next,
         t1Hit: true,
         t1HitAt: now,
-        trailingStop: next.entryPrice,
+        trailingStop: profitLock,
       };
     }
   }
 
-  // 1. Stop loss (or breakeven trailing stop if T1 was already hit)
+  // 1. Stop loss (or profit-lock trailing stop if T1 was already hit)
   if (!next.t1Hit) {
     const hitSl = hasOpt
       ? liveOptionPrice <= next.optStop
@@ -173,7 +213,7 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
     return closeMockTradeManually(next, {
       spot,
       liveOptionPrice,
-      reason: "BREAKEVEN_TRAIL",
+      reason: "PROFIT_LOCK_TRAIL",
       now,
     });
   }
