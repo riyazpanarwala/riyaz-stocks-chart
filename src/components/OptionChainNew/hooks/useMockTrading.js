@@ -3,11 +3,13 @@ import { strikePitch } from "../utils/parsers.js";
 import { liquidQuote } from "../utils/tradeRules.js";
 import { resolveLockedPlan } from "../utils/breakoutPlan.js";
 import {
+  canAutoEnterMockTrade,
   closeMockTradeManually,
   computeMockStats,
   createMockTrade,
   evaluateMockTradeTick,
   getTradingDateKey,
+  isPlausibleOptionPrice,
 } from "../utils/mockTrading.js";
 
 const SETTINGS_KEY = "mock-trading-settings";
@@ -130,15 +132,14 @@ export function useMockTrading({
     }
   }, [activeSignalInfo]);
 
-  // Auto-enter mock trade whenever Auto-Mock is ON and a signal is generated
+  // Auto-enter mock trade whenever Auto-Mock is ON and no other trade is currently open
   useEffect(() => {
     if (!autoMock || !activeSignalInfo) return;
     const { signalKey } = activeSignalInfo;
     if (lastEnteredSignalRef.current === signalKey) return;
 
     setTrades((prev) => {
-      const alreadyOpen = prev.some((t) => t.status === "OPEN" && t.signalKey === signalKey);
-      if (alreadyOpen) return prev;
+      if (!canAutoEnterMockTrade(prev, signalKey, lastEnteredSignalRef.current)) return prev;
       lastEnteredSignalRef.current = signalKey;
       const trade = createMockTrade({
         ...activeSignalInfo,
@@ -159,10 +160,10 @@ export function useMockTrading({
       const leg = rows.find((r) => r.strikePrice === t.strike)?.[t.side];
       const quote = liquidQuote(leg);
       const live = quote.bid > 0 ? quote.bid : (leg?.lastPrice ?? 0);
-      if (live > 0) map[t.id] = live;
+      if (isPlausibleOptionPrice(live, t.entryPrice, spot)) map[t.id] = live;
     }
     return map;
-  }, [trades, rows, instrument?.symbol, activeExpiry]);
+  }, [trades, rows, instrument?.symbol, activeExpiry, spot]);
 
   // Evaluate open trades tick-by-tick for SL / T1-Trail / T2 / 40-min Time Stop
   useEffect(() => {
@@ -186,13 +187,18 @@ export function useMockTrading({
 
   const placeManualMockTrade = useCallback(() => {
     if (!activeSignalInfo) return false;
-    const trade = createMockTrade({
-      ...activeSignalInfo,
-      lots,
-      now: Date.now(),
+    let placed = false;
+    setTrades((prev) => {
+      if (prev.some((t) => t.status === "OPEN")) return prev;
+      placed = true;
+      const trade = createMockTrade({
+        ...activeSignalInfo,
+        lots,
+        now: Date.now(),
+      });
+      return [trade, ...prev];
     });
-    setTrades((prev) => [trade, ...prev]);
-    return true;
+    return placed;
   }, [activeSignalInfo, lots]);
 
   const closeTrade = useCallback((tradeId) => {
@@ -232,6 +238,10 @@ export function useMockTrading({
     lastEnteredSignalRef.current = null;
   }, []);
 
+  const deleteTrade = useCallback((tradeId) => {
+    setTrades((prev) => prev.filter((t) => t.id !== tradeId));
+  }, []);
+
   const stats = useMemo(() => computeMockStats(trades, livePricesById), [trades, livePricesById]);
 
   const dailySummaries = useMemo(() => {
@@ -269,6 +279,7 @@ export function useMockTrading({
     activeSignalInfo,
     placeManualMockTrade,
     closeTrade,
+    deleteTrade,
     squareOffAllEod,
     clearTodayTrades,
   };

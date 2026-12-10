@@ -43,6 +43,7 @@ export function MockTradingPanel({
   activeSignalInfo,
   placeManualMockTrade,
   closeTrade,
+  deleteTrade,
   squareOffAllEod,
   clearTodayTrades,
   now = Date.now(),
@@ -124,14 +125,15 @@ export function MockTradingPanel({
 
           <button
             onClick={placeManualMockTrade}
-            disabled={!activeSignalInfo || !isViewingToday}
+            disabled={!activeSignalInfo || !isViewingToday || openTrades.length > 0}
+            title={openTrades.length > 0 ? "Close the current open trade before placing another" : ""}
             style={{
               padding: "5px 10px", borderRadius: 6, fontSize: 11, fontWeight: 700,
-              cursor: activeSignalInfo && isViewingToday ? "pointer" : "not-allowed",
-              border: `1px solid ${activeSignalInfo && isViewingToday ? C.blue : C.border}`,
-              background: activeSignalInfo && isViewingToday ? (C.blueBg ?? "#0d1f33") : C.surface2,
-              color: activeSignalInfo && isViewingToday ? C.blue : C.muted,
-              opacity: activeSignalInfo && isViewingToday ? 1 : 0.6,
+              cursor: activeSignalInfo && isViewingToday && openTrades.length === 0 ? "pointer" : "not-allowed",
+              border: `1px solid ${activeSignalInfo && isViewingToday && openTrades.length === 0 ? C.blue : C.border}`,
+              background: activeSignalInfo && isViewingToday && openTrades.length === 0 ? (C.blueBg ?? "#0d1f33") : C.surface2,
+              color: activeSignalInfo && isViewingToday && openTrades.length === 0 ? C.blue : C.muted,
+              opacity: activeSignalInfo && isViewingToday && openTrades.length === 0 ? 1 : 0.6,
             }}
           >
             + Place Mock Trade
@@ -343,6 +345,7 @@ export function MockTradingPanel({
                   <th style={{ padding: "6px 8px" }}>Signal &amp; Trigger</th>
                   <th style={{ padding: "6px 8px" }}>Exit Reason</th>
                   <th style={{ padding: "6px 8px" }}>Final P&amp;L</th>
+                  {isViewingToday && <th style={{ padding: "6px 8px" }}>Action</th>}
                 </tr>
               </thead>
               <tbody>
@@ -392,6 +395,20 @@ export function MockTradingPanel({
                       <td style={{ padding: "7px 8px", fontWeight: 700, color: pColor }}>
                         {t.pnlPts >= 0 ? "+" : ""}{t.pnlPts.toFixed(1)} pts ({fmtRs(t.pnlRs)})
                       </td>
+                      {isViewingToday && (
+                        <td style={{ padding: "7px 8px" }}>
+                          <button
+                            onClick={() => deleteTrade(t.id)}
+                            title="Delete this trade"
+                            style={{
+                              padding: "3px 7px", borderRadius: 4, cursor: "pointer", fontSize: 10,
+                              border: `1px solid ${C.border}`, background: C.surface2, color: C.red,
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -404,6 +421,7 @@ export function MockTradingPanel({
                   <td style={{ padding: "8px", fontWeight: 800, color: stats.realizedPnlRs >= 0 ? C.green : C.red }}>
                     {totalClosedPts >= 0 ? "+" : ""}{totalClosedPts.toFixed(1)} pts ({fmtRs(stats.realizedPnlRs)})
                   </td>
+                  {isViewingToday && <td />}
                 </tr>
               </tfoot>
             </table>

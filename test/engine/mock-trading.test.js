@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildCsvReport,
   buildExcelXmlReport,
+  canAutoEnterMockTrade,
   closeMockTradeManually,
   computeMockStats,
   createMockTrade,
@@ -146,4 +147,55 @@ test("computeMockStats and Excel/CSV report builders produce valid EOD output", 
   assert.ok(csv.includes("65%+ (High-Conviction)"));
   assert.ok(csv.includes("50-64% (Moderate)"));
   assert.ok(csv.includes("SENSEX,10-DEC,85100,PE,20"));
+});
+
+test("canAutoEnterMockTrade enforces at most one open trade at a time across strikes and sides", () => {
+  const openCe = createMockTrade({
+    signalKey: "SENSEX|10-DEC-2026|CE|84400",
+    symbol: "SENSEX",
+    expiry: "10-DEC-2026",
+    side: "CE",
+    strike: 84400,
+    lotSize: 20,
+    lots: 1,
+    plan: samplePlan,
+    now: 1000,
+  });
+
+  // While 84400 CE is open, shifting to 84500 CE or a PE signal must NOT open a second trade
+  assert.equal(canAutoEnterMockTrade([openCe], "SENSEX|10-DEC-2026|CE|84500", "SENSEX|10-DEC-2026|CE|84400"), false);
+  assert.equal(canAutoEnterMockTrade([openCe], "SENSEX|10-DEC-2026|PE|84600", null), false);
+
+  // Once closed, a new signalKey can enter, but the same signalKey still respects cooldown
+  const closedCe = closeMockTradeManually(openCe, { spot: 84700, liveOptionPrice: 240, reason: "TARGET_2", now: 2000 });
+  assert.equal(canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|CE|84400", "SENSEX|10-DEC-2026|CE|84400"), false);
+  assert.equal(canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|CE|84500", "SENSEX|10-DEC-2026|CE|84400"), true);
+});
+
+test("evaluateMockTradeTick ignores spot-sized option price leaks like 84589.1 on a 311.9 option", () => {
+  const trade = createMockTrade({
+    signalKey: "SENSEX|10-DEC-2026|PE|84800",
+    symbol: "SENSEX",
+    expiry: "10-DEC-2026",
+    side: "PE",
+    strike: 84800,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 84646,
+      entryOptionPrice: 311.9,
+      spotStop: 84691,
+      spotTgt1: 84579,
+      spotTgt2: 84547,
+      optStop: 278,
+      optTgt1: 363,
+      optTgt2: 386,
+    },
+    now: 1000,
+  });
+
+  const ticked = evaluateMockTradeTick(trade, { spot: 84590, liveOptionPrice: 84589.1, now: 2000 });
+  assert.equal(ticked.status, "OPEN");
+  assert.equal(ticked.maxPrice, 311.9);
+  assert.equal(ticked.exitPrice, null);
 });

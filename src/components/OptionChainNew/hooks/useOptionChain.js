@@ -181,7 +181,11 @@ export function useOptionChain(instrument, selectedExpiry = null) {
           next.underlyingValue = tick.ltp;
           hasChanges = true;
         }
+        continue;
       }
+
+      // Skip index/equity spot exchanges so spot tokens never collide with option tokenMap
+      if (tick.exchange === "NSE" || tick.exchange === "BSE") continue;
 
       // 2. Check if tick is an option strike token
       const meta = next.tokenMap?.[tick.token];

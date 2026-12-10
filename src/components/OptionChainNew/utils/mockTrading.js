@@ -37,6 +37,13 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
+export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalKey = null) {
+  if (!signalKey) return false;
+  if (trades.some((t) => t.status === "OPEN")) return false;
+  if (lastEnteredSignalKey === signalKey) return false;
+  return true;
+}
+
 export function createMockTrade({
   signalKey,
   symbol,
@@ -108,11 +115,20 @@ export function closeMockTradeManually(trade, { spot = null, liveOptionPrice = 0
   };
 }
 
+export function isPlausibleOptionPrice(liveOptionPrice, entryPrice, spot = 0) {
+  if (!(liveOptionPrice > 0) || !Number.isFinite(liveOptionPrice)) return false;
+  // Reject spot-price leaks (e.g. 84589.1 on an option whose entry was ~311)
+  if (spot > 0 && entryPrice > 0 && entryPrice < spot * 0.25 && liveOptionPrice >= spot * 0.5) {
+    return false;
+  }
+  return true;
+}
+
 export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, now = Date.now(), maxHoldMins = 40 }) {
   if (!trade || trade.status !== "OPEN") return trade;
 
   const isBull = trade.side === "CE";
-  const hasOpt = liveOptionPrice > 0;
+  const hasOpt = isPlausibleOptionPrice(liveOptionPrice, trade.entryPrice, spot);
   const hasSpot = spot > 0;
 
   let next = trade;
