@@ -7,7 +7,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { C } from "../constants.js";
 import { strikePitch } from "../utils/parsers.js";
 import { liquidQuote } from "../utils/tradeRules.js";
-import { resolveLockedPlan, computeLivePnl } from "../utils/breakoutPlan.js";
+import { resolveLockedPlan, computeLivePnl, selectRecommendedOption } from "../utils/breakoutPlan.js";
 
 export const BreakoutActionCard = React.memo(function BreakoutActionCard({
   breakoutSignals = [],
@@ -43,19 +43,23 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
     ? activeBreakout.type.includes("BEARISH")
     : sig?.rawSignal === "BUY PUT";
 
-  // Select ITM Strike (1 to 2 strikes ITM for delta ~0.70 - 0.80)
-  const itmOffset = 2 * pitch;
-  const recommendedStrike = isBull
-    ? (activeBreakout?.strike ? activeBreakout.strike - pitch : atm - itmOffset)
-    : (activeBreakout?.strike ? activeBreakout.strike + pitch : atm + itmOffset);
+  // Select 1-strike ITM (Delta ~0.62), stepping down to ATM (Delta ~0.50) if 1-ITM lot exceeds ₹10,000
+  const selection = selectRecommendedOption({
+    rows,
+    atm,
+    pitch,
+    isBull,
+    isBear,
+    activeBreakout,
+    lotSize,
+  });
 
-  const side = isBull ? "CE" : "PE";
-  // Strict row lookup: do not fall back to ATM row if recommended strike is missing
-  const row = rows.find((r) => r.strikePrice === recommendedStrike);
-  const leg = row?.[side];
-  const quote = liquidQuote(leg);
-  const ltp = leg?.lastPrice ?? 0;
-  const liveOptionPrice = ltp > 0 ? ltp : (quote.ask ?? 0);
+  const recommendedStrike = selection?.strike ?? atm;
+  const side = selection?.side ?? (isBull ? "CE" : "PE");
+  const row = selection?.row ?? null;
+  const quote = selection?.quote ?? liquidQuote(null);
+  const ltp = selection?.ltp ?? 0;
+  const liveOptionPrice = selection?.entryOptionPrice ?? 0;
 
   // Only activate action card if directional signal is strong AND row exists with liquid quote
   const hasAction = (isBull || isBear) &&
@@ -65,7 +69,7 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
   const signalKey = hasAction
     ? `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}`
     : null;
-  const estDelta = 0.75;
+  const estDelta = selection?.estDelta ?? 0.62;
   const storageKey = `breakout-locked-plan:${instrument.symbol}:${activeExpiry ?? "near"}`;
 
   // Restore persisted locked plan on symbol/expiry change if it matches the active signal
@@ -96,7 +100,7 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
       } catch { /* ignore */ }
       return next;
     });
-  }, [hasAction, signalKey, storageKey, isBull, spot, pitch, ltp, quote.ask]);
+  }, [hasAction, signalKey, storageKey, isBull, spot, pitch, ltp, quote.ask, estDelta]);
 
   // Synchronous fallback so the very first active render has a valid plan
   const plan = hasAction
@@ -221,7 +225,10 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
           <div style={{ fontSize: 14, fontWeight: 800, color: C.text }}>
             {recommendedStrike} {side}
           </div>
-          <div style={{ fontSize: 9, color: C.blue }}>ITM (Delta ~{plan.estDelta})</div>
+          <div style={{ fontSize: 9, color: C.blue }}>
+            {selection?.strikeTag ?? "1-ITM"}
+            {selection?.cappedToAtm ? " · ₹10k cap" : ""} (Delta ~{plan.estDelta})
+          </div>
         </div>
 
         <div>

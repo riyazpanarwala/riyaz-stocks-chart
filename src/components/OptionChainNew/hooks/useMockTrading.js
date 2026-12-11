@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { strikePitch } from "../utils/parsers.js";
 import { liquidQuote } from "../utils/tradeRules.js";
-import { resolveLockedPlan } from "../utils/breakoutPlan.js";
+import { resolveLockedPlan, selectRecommendedOption } from "../utils/breakoutPlan.js";
 import {
   canAutoEnterMockTrade,
   closeMockTradeManually,
@@ -88,18 +88,18 @@ export function useMockTrading({
     const strength = activeBreakout ? activeBreakout.strength : (sig?.strength ?? 0);
     if (!activeBreakout && strength < 50) return null;
 
-    const itmOffset = 2 * pitch;
-    const recommendedStrike = isBull
-      ? (activeBreakout?.strike ? activeBreakout.strike - pitch : atm - itmOffset)
-      : (activeBreakout?.strike ? activeBreakout.strike + pitch : atm + itmOffset);
-    const side = isBull ? "CE" : "PE";
-    const row = rows.find((r) => r.strikePrice === recommendedStrike);
-    const leg = row?.[side];
-    const quote = liquidQuote(leg);
-    const ltp = leg?.lastPrice ?? 0;
-    const entryOpt = ltp > 0 ? ltp : (quote.ask ?? 0);
-    if (!row || !(entryOpt > 0)) return null;
+    const selection = selectRecommendedOption({
+      rows,
+      atm,
+      pitch,
+      isBull,
+      isBear,
+      activeBreakout,
+      lotSize: instrument?.lot ?? 1,
+    });
+    if (!selection) return null;
 
+    const { strike: recommendedStrike, side, ltp, ask, estDelta } = selection;
     const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}`;
     const plan = resolveLockedPlan(null, {
       hasAction: true,
@@ -108,8 +108,8 @@ export function useMockTrading({
       spot,
       pitch,
       ltp,
-      ask: quote.ask ?? 0,
-      estDelta: 0.75,
+      ask,
+      estDelta,
       now,
     });
 

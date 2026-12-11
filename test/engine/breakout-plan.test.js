@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildBreakoutPlan, resolveLockedPlan, computeLivePnl } from "../../src/components/OptionChainNew/utils/breakoutPlan.js";
+import { buildBreakoutPlan, resolveLockedPlan, computeLivePnl, selectRecommendedOption } from "../../src/components/OptionChainNew/utils/breakoutPlan.js";
 
 test("resolveLockedPlan locks entry, stop, and targets and keeps them constant across price ticks", () => {
   const signalKey = "SENSEX|10-DEC-2026|PE|85100";
@@ -83,4 +83,57 @@ test("computeLivePnl calculates points and rupee P&L per lot", () => {
   assert.equal(loss.pnlRs, -200);
 
   assert.equal(computeLivePnl({ entryOptionPrice: 0, liveOptionPrice: 500, lotSize: 20 }), null);
+});
+
+test("selectRecommendedOption picks 1-ITM under cap and steps to ATM when 1-ITM exceeds ₹10,000/lot", () => {
+  const rowsUnderCap = [
+    { strikePrice: 25600, CE: { lastPrice: 145, bidPrice: 144.5, askPrice: 145.5 }, PE: { lastPrice: 90, bidPrice: 89.5, askPrice: 90.5 } },
+    { strikePrice: 25650, CE: { lastPrice: 112, bidPrice: 111.5, askPrice: 112.5 }, PE: { lastPrice: 115, bidPrice: 114.5, askPrice: 115.5 } },
+    { strikePrice: 25700, CE: { lastPrice: 85, bidPrice: 84.5, askPrice: 85.5 }, PE: { lastPrice: 148, bidPrice: 147.5, askPrice: 148.5 } },
+  ];
+
+  // 145 * 65 = 9425 <= 10000 -> picks 1-ITM (25600 CE) with Delta ~0.62
+  const bullUnder = selectRecommendedOption({
+    rows: rowsUnderCap,
+    atm: 25650,
+    pitch: 50,
+    isBull: true,
+    lotSize: 65,
+  });
+  assert.equal(bullUnder.strike, 25600);
+  assert.equal(bullUnder.side, "CE");
+  assert.equal(bullUnder.strikeTag, "1-ITM");
+  assert.equal(bullUnder.estDelta, 0.62);
+  assert.equal(bullUnder.cappedToAtm, false);
+
+  // 148 * 65 = 9620 <= 10000 -> picks 1-ITM (25700 PE)
+  const bearUnder = selectRecommendedOption({
+    rows: rowsUnderCap,
+    atm: 25650,
+    pitch: 50,
+    isBear: true,
+    lotSize: 65,
+  });
+  assert.equal(bearUnder.strike, 25700);
+  assert.equal(bearUnder.side, "PE");
+  assert.equal(bearUnder.strikeTag, "1-ITM");
+  assert.equal(bearUnder.cappedToAtm, false);
+
+  // When 1-ITM exceeds 10,000/lot (165 * 65 = 10725), step down to ATM (25650 PE) with Delta ~0.50
+  const rowsOverCap = [
+    { strikePrice: 25650, PE: { lastPrice: 132, bidPrice: 131.5, askPrice: 132.5 } },
+    { strikePrice: 25700, PE: { lastPrice: 165, bidPrice: 164.5, askPrice: 165.5 } },
+  ];
+  const bearCapped = selectRecommendedOption({
+    rows: rowsOverCap,
+    atm: 25650,
+    pitch: 50,
+    isBear: true,
+    lotSize: 65,
+  });
+  assert.equal(bearCapped.strike, 25650);
+  assert.equal(bearCapped.side, "PE");
+  assert.equal(bearCapped.strikeTag, "ATM");
+  assert.equal(bearCapped.estDelta, 0.5);
+  assert.equal(bearCapped.cappedToAtm, true);
 });
