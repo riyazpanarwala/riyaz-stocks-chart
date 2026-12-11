@@ -189,6 +189,33 @@ test("canAutoEnterMockTrade enforces at most one open trade at a time across str
     )
   );
   assert.equal(canAutoEnterMockTrade(threeLosses, "SENSEX|10-DEC-2026|PE|84800", null, { now: 60 * 60_000 }), false);
+
+  // Stale signal generated >60s earlier (e.g. during cooldown) must NOT enter late after cooldown expires
+  assert.equal(
+    canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|PE|84800", null, {
+      now: 6 * 60_000,
+      signalFirstSeenAt: 2 * 60_000, // 4 minutes old
+    }),
+    false
+  );
+  // Fresh signal (<= 60s old) after cooldown expires IS allowed
+  assert.equal(
+    canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|PE|84800", null, {
+      now: 6 * 60_000,
+      signalFirstSeenAt: 5 * 60_000 + 30_000, // 30s old
+    }),
+    true
+  );
+
+  // Fresh signal after MANUAL_EXIT does not wait 5 minutes
+  const manualClosed = closeMockTradeManually(openCe, { spot: 84620, liveOptionPrice: 225, reason: "MANUAL_EXIT", now: 60_000 });
+  assert.equal(
+    canAutoEnterMockTrade([manualClosed], "SENSEX|10-DEC-2026|PE|84800", openCe.signalKey, {
+      now: 90_000,
+      signalFirstSeenAt: 85_000,
+    }),
+    true
+  );
 });
 
 test("evaluateMockTradeTick ignores spot-sized option price leaks like 84589.1 on a 311.9 option", () => {

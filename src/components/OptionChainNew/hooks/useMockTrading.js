@@ -62,6 +62,7 @@ export function useMockTrading({
   const [autoMock, setAutoMock] = useState(() => readStorage(SETTINGS_KEY, { autoMock: true, lots: 1 }).autoMock ?? true);
   const [lots, setLots] = useState(() => readStorage(SETTINGS_KEY, { autoMock: true, lots: 1 }).lots ?? 1);
   const lastEnteredSignalRef = useRef(null);
+  const signalFirstSeenRef = useRef({ key: null, at: null });
 
   // Persist settings
   useEffect(() => {
@@ -125,21 +126,29 @@ export function useMockTrading({
     };
   }, [rows, spot, atm, sig, breakoutSignals, instrument, activeExpiry, now]);
 
-  // Reset cooldown ref when signal disappears
+  // Track when each signalKey first appeared and reset refs when signal disappears
   useEffect(() => {
     if (!activeSignalInfo) {
       lastEnteredSignalRef.current = null;
+      signalFirstSeenRef.current = { key: null, at: null };
+      return;
     }
-  }, [activeSignalInfo]);
+    if (signalFirstSeenRef.current.key !== activeSignalInfo.signalKey) {
+      signalFirstSeenRef.current = { key: activeSignalInfo.signalKey, at: now };
+    }
+  }, [activeSignalInfo, now]);
 
-  // Auto-enter mock trade whenever Auto-Mock is ON and no other trade is currently open
+  // Auto-enter mock trade whenever Auto-Mock is ON, signal is fresh, and no other trade is currently open
   useEffect(() => {
     if (!autoMock || !activeSignalInfo) return;
     const { signalKey } = activeSignalInfo;
     if (lastEnteredSignalRef.current === signalKey) return;
 
+    const signalFirstSeenAt =
+      signalFirstSeenRef.current.key === signalKey ? signalFirstSeenRef.current.at : now;
+
     setTrades((prev) => {
-      if (!canAutoEnterMockTrade(prev, signalKey, lastEnteredSignalRef.current, { now })) return prev;
+      if (!canAutoEnterMockTrade(prev, signalKey, lastEnteredSignalRef.current, { now, signalFirstSeenAt })) return prev;
       lastEnteredSignalRef.current = signalKey;
       const trade = createMockTrade({
         ...activeSignalInfo,

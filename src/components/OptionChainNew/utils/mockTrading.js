@@ -42,6 +42,8 @@ export const DEFAULT_AUTO_LIMITS = {
   maxConsecutiveLosses: 3,
   cooldownMs: 5 * 60_000,
   stopLossCooldownMs: 10 * 60_000,
+  manualExitCooldownMs: 0,
+  maxSignalAgeMs: 60_000,
 };
 
 export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalKey = null, options = {}) {
@@ -51,11 +53,19 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
 
   const {
     now = Date.now(),
+    signalFirstSeenAt = null,
     maxDailyAutoTrades = DEFAULT_AUTO_LIMITS.maxDailyAutoTrades,
     maxConsecutiveLosses = DEFAULT_AUTO_LIMITS.maxConsecutiveLosses,
     cooldownMs = DEFAULT_AUTO_LIMITS.cooldownMs,
     stopLossCooldownMs = DEFAULT_AUTO_LIMITS.stopLossCooldownMs,
+    manualExitCooldownMs = DEFAULT_AUTO_LIMITS.manualExitCooldownMs,
+    maxSignalAgeMs = DEFAULT_AUTO_LIMITS.maxSignalAgeMs,
   } = options;
+
+  // Reject stale signals that were generated earlier (e.g., during cooldown) to avoid chasing late entries
+  if (Number.isFinite(signalFirstSeenAt) && now - signalFirstSeenAt > maxSignalAgeMs) {
+    return false;
+  }
 
   if (trades.length >= maxDailyAutoTrades) return false;
 
@@ -65,7 +75,12 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
 
   if (closed.length > 0) {
     const latest = closed[0];
-    const waitMs = latest.exitReason === "STOP_LOSS" ? stopLossCooldownMs : cooldownMs;
+    const waitMs =
+      latest.exitReason === "STOP_LOSS"
+        ? stopLossCooldownMs
+        : latest.exitReason === "MANUAL_EXIT"
+          ? manualExitCooldownMs
+          : cooldownMs;
     if (Number.isFinite(latest.exitTime) && now - latest.exitTime < waitMs) {
       return false;
     }
