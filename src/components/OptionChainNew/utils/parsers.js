@@ -18,9 +18,14 @@ import { EMPTY_OPTION_LEG } from "../constants.js";
 /** Extract a safe OptionLeg from a raw CE/PE object. */
 function safeLeg(raw) {
   if (!raw) return { ...EMPTY_OPTION_LEG, available: false };
-  const result = { available: true, expiryDate: raw.expiryDate ?? "",
+  const result = {
+    available: true,
+    expiryDate: raw.expiryDate ?? "",
+    tradingSymbol: raw.tradingSymbol ?? null,
+    token: raw.token ?? null,
     bidprice: numeric(raw.bidprice ?? raw.bid ?? raw.buyPrice1),
-    askPrice: numeric(raw.askPrice ?? raw.ask ?? raw.sellPrice1) };
+    askPrice: numeric(raw.askPrice ?? raw.ask ?? raw.sellPrice1),
+  };
   for (const key of ["openInterest", "changeinOpenInterest", "totalTradedVolume", "lastPrice", "change", "impliedVolatility"])
     result[key] = numeric(raw[key]);
   return result;
