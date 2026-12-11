@@ -16,6 +16,7 @@ import { useChainDerived }    from "./hooks/useChainDerived.js";
 import { useSnapshotHistory } from "./hooks/useSnapshotHistory.js";
 import { useSignalCandles } from "./hooks/useSignalCandles.js";
 import { useMockTrading } from "./hooks/useMockTrading.js";
+import { useShoonyaLiveOrder } from "./hooks/useShoonyaLiveOrder.js";
 import { PositionPanel } from "./ui/PositionPanel.jsx";
 
 // ── UI components ─────────────────────────────────────────────
@@ -35,6 +36,7 @@ import { CallPutDiffTable }   from "./ui/CallPutDiffTable.jsx";
 import { ExpiryGammaWatch } from "./ui/ExpiryGammaWatch.jsx";
 import { IVChangeTracker, OITimeline } from "./ui/ChainHistoryPanels.jsx";
 import { MockTradingPanel } from "./ui/MockTradingPanel.jsx";
+import { OrderConfirmModal } from "./ui/OrderConfirmModal.jsx";
 import OptionPremiumChart from "./ui/OptionPremiumChart.jsx";
 
 // ─── Tab definition ───────────────────────────────────────────
@@ -197,19 +199,30 @@ export default function App({ initialSymbol = null }) {
     now,
   });
 
-  // ── Audio alert trigger for high-strength breakouts (Point 4) ──
+  // ── 1-Click Shoonya Live Order Prompt + SL/Trail Manager ─
+  const liveOrder = useShoonyaLiveOrder({
+    instrument,
+    activeExpiry,
+    rows,
+    spot: underlyingValue,
+    atm,
+    sig,
+    breakoutSignals,
+    now,
+  });
+
+  // ── Audio alert trigger for 65%+ high-conviction breakouts ─
   const lastAlertedBreakoutRef = useRef(null);
   useEffect(() => {
-    const topBreakout = breakoutSignals?.find((s) => (s.strength ?? 0) >= 80);
+    const topBreakout = breakoutSignals?.find((s) => (s.strength ?? 0) >= 65);
     if (!topBreakout) {
       lastAlertedBreakoutRef.current = null;
       return;
     }
-    if (!soundEnabled) return;
     const key = `${instrument?.symbol}:${activeExpiry}:${topBreakout.id}`;
     if (key !== lastAlertedBreakoutRef.current) {
       lastAlertedBreakoutRef.current = key;
-      playBreakoutChime();
+      if (soundEnabled) playBreakoutChime();
     }
   }, [breakoutSignals, soundEnabled, instrument?.symbol, activeExpiry]);
 
@@ -621,7 +634,7 @@ export default function App({ initialSymbol = null }) {
                   {activeTab === "nextday" && instrument.symbol === "NIFTY" && <NextDaySignalPanel rows={rows} spot={underlyingValue}
                     timestamp={error ? null : rawData.timestamp} candles={candles} now={now} marketOpen={mktStatus?.open} expiry={activeExpiry} sig={sig} />}
                   {activeTab === "breakout" && <BreakoutPanel signals={breakoutSignals} fetchedAt={fetchedAt} />}
-                  {activeTab === "mock" && <MockTradingPanel {...mockTrading} now={now} />}
+                  {activeTab === "mock" && <MockTradingPanel {...mockTrading} liveOrder={liveOrder} now={now} />}
                   {activeTab === "expiry" && !isIndex && (
                     <ExpiryCards
                       rawData={rawData} expiries={expiries} activeExpiry={activeExpiry}
@@ -672,6 +685,19 @@ export default function App({ initialSymbol = null }) {
           </>
         )}
       </div>
+
+      {/* Shoonya 1-Click Live Order Confirmation Popup */}
+      <OrderConfirmModal
+        pendingSignal={liveOrder.pendingSignal}
+        availableMargin={liveOrder.availableMargin}
+        marginError={liveOrder.marginError}
+        submitting={liveOrder.submitting}
+        orderError={liveOrder.orderError}
+        defaultLots={mockTrading.lots}
+        now={now}
+        onConfirm={liveOrder.confirmAndBuy}
+        onCancel={liveOrder.cancelPendingSignal}
+      />
     </div>
   );
 }

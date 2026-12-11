@@ -46,6 +46,7 @@ export function MockTradingPanel({
   deleteTrade,
   squareOffAllEod,
   clearTodayTrades,
+  liveOrder = null,
   now = Date.now(),
 }) {
   const openTrades = trades.filter((t) => t.status === "OPEN");
@@ -139,6 +140,45 @@ export function MockTradingPanel({
             + Place Mock Trade
           </button>
 
+          {liveOrder && (
+            <>
+              <button
+                onClick={() => liveOrder.setLivePromptEnabled((v) => !v)}
+                style={{
+                  padding: "5px 10px", borderRadius: 6, cursor: "pointer", fontSize: 11, fontWeight: 700,
+                  border: `1px solid ${liveOrder.livePromptEnabled ? C.yellow : C.border}`,
+                  background: liveOrder.livePromptEnabled ? "#2b220a" : C.surface2,
+                  color: liveOrder.livePromptEnabled ? C.yellow : C.muted,
+                }}
+              >
+                Live Popup: {liveOrder.livePromptEnabled ? "ON" : "OFF"}
+              </button>
+              <button
+                onClick={() => liveOrder.setAutoManageExit((v) => !v)}
+                title="Automatically trail Shoonya SL to Breakeven at T1 and exit at T2 / 40m"
+                style={{
+                  padding: "5px 10px", borderRadius: 6, cursor: "pointer", fontSize: 11, fontWeight: 700,
+                  border: `1px solid ${liveOrder.autoManageExit ? C.green : C.border}`,
+                  background: liveOrder.autoManageExit ? C.greenBg : C.surface2,
+                  color: liveOrder.autoManageExit ? C.green : C.muted,
+                }}
+              >
+                Auto-Trail/Exit: {liveOrder.autoManageExit ? "ON" : "OFF"}
+              </button>
+              {liveOrder.currentSignal && (!liveOrder.livePosition || liveOrder.livePosition.status !== "OPEN") && (
+                <button
+                  onClick={liveOrder.openConfirmForCurrentSignal}
+                  style={{
+                    padding: "5px 10px", borderRadius: 6, cursor: "pointer", fontSize: 11, fontWeight: 700,
+                    border: `1px solid ${C.green}`, background: C.greenBg, color: C.green,
+                  }}
+                >
+                  ⚡ Buy Live (Shoonya)
+                </button>
+              )}
+            </>
+          )}
+
           {isViewingToday && openTrades.length > 0 && (
             <button
               onClick={squareOffAllEod}
@@ -190,6 +230,78 @@ export function MockTradingPanel({
           )}
         </div>
       </div>
+
+      {/* Live Shoonya Order Banner / Open Position */}
+      {liveOrder && (liveOrder.lastOrderMessage || liveOrder.livePosition) && (
+        <div style={{
+          background: C.surface, border: `1px solid ${liveOrder.livePosition?.status === "OPEN" ? C.green : C.border}`,
+          borderRadius: 8, padding: "10px 14px", display: "flex", flexDirection: "column", gap: 6,
+        }}>
+          {liveOrder.lastOrderMessage && (
+            <div style={{ fontSize: 11, color: C.text }}>{liveOrder.lastOrderMessage}</div>
+          )}
+          {liveOrder.livePosition && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+              <div style={{ fontSize: 11, color: C.text }}>
+                <b>{liveOrder.livePosition.tsym}</b> ({liveOrder.livePosition.qty} qty) ·
+                Entry <b>₹{liveOrder.livePosition.entryPrice}</b> ·
+                {liveOrder.livePosition.status === "OPEN" && liveOrder.livePositionCmp > 0 ? (
+                  <>
+                    {" "}CMP <b>₹{liveOrder.livePositionCmp}</b> ·{" "}
+                    <b style={{ color: liveOrder.livePositionCmp >= liveOrder.livePosition.entryPrice ? C.green : C.red }}>
+                      {liveOrder.livePositionCmp >= liveOrder.livePosition.entryPrice ? "+" : ""}
+                      {((liveOrder.livePositionCmp - liveOrder.livePosition.entryPrice) * liveOrder.livePosition.qty).toFixed(0)} ₹
+                    </b>
+                  </>
+                ) : (
+                  <> Status: <b>{liveOrder.livePosition.status}</b> {liveOrder.livePosition.exitReason ? `(${liveOrder.livePosition.exitReason})` : ""}</>
+                )}
+                {" "}· SL: <b style={{ color: liveOrder.livePosition.t1Hit ? C.green : C.red }}>
+                  ₹{liveOrder.livePosition.trailingStop ?? liveOrder.livePosition.optStop}
+                  {liveOrder.livePosition.t1Hit ? " (BE Trailed)" : ""}
+                </b>
+                {liveOrder.livePosition.slOrderNo ? ` (#${liveOrder.livePosition.slOrderNo})` : ""}
+              </div>
+              <div style={{ display: "flex", gap: 6 }}>
+                {liveOrder.livePosition.status === "OPEN" ? (
+                  <>
+                    {!liveOrder.livePosition.t1Hit && liveOrder.livePosition.slOrderNo && (
+                      <button
+                        onClick={() => liveOrder.trailSlToBreakeven()}
+                        style={{
+                          padding: "4px 9px", borderRadius: 5, cursor: "pointer", fontSize: 10, fontWeight: 700,
+                          border: `1px solid ${C.yellow}`, background: "#2b220a", color: C.yellow,
+                        }}
+                      >
+                        Trail SL to BE
+                      </button>
+                    )}
+                    <button
+                      onClick={() => liveOrder.closeLivePosition("MANUAL_EXIT")}
+                      style={{
+                        padding: "4px 9px", borderRadius: 5, cursor: "pointer", fontSize: 10, fontWeight: 700,
+                        border: `1px solid ${C.red}`, background: C.redBg, color: C.red,
+                      }}
+                    >
+                      Exit Now (Shoonya)
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    onClick={liveOrder.clearLivePosition}
+                    style={{
+                      padding: "4px 9px", borderRadius: 5, cursor: "pointer", fontSize: 10,
+                      border: `1px solid ${C.border}`, background: C.surface2, color: C.muted,
+                    }}
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* KPI Summary */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
