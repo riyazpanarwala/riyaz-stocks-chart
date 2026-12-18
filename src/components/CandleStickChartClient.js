@@ -30,6 +30,8 @@ import ChartActionMenu from "./ChartActionMenu.js";
 import TrendlyneChecklist from "./Trendlyne/TrendlyneChecklist.jsx";
 import StockSignalModal from "./StockSignalModal";
 import CorporateEventsModal from "./CorporateEventsModal.jsx";
+import { getFinanceDataAction } from "../app/actions/finance.js";
+import { calculateLateSessionMoves } from "../engine/indicators/lateSessionMove.js";
 
 
 /** Render the stock chart controls and keep selected indicators valid for the active instrument and interval. */
@@ -51,6 +53,8 @@ const CandleStickChart = () => {
   const [selectedCorporateEvent, setSelectedCorporateEvent] = useState(null);
   const [showCorporateEvents, setShowCorporateEvents] = useState(true);
   const [isSidebarOpen, setSidebarOpen] = useState(true);
+  const [lateSessionMoves, setLateSessionMoves] = useState({});
+  const [lateSessionStatus, setLateSessionStatus] = useState("");
 
   const {
     intervalObj,
@@ -71,6 +75,49 @@ const CandleStickChart = () => {
 
   const vwapAvailable = (intervalObj.apiUnit === "minutes" || intervalObj.apiUnit === "hours") &&
     !companyObj?.nseIndex && !companyObj?.bseIndex;
+
+  const dailyChart = intervalObj.value === "1d" && intradayObj.value !== "intraday";
+  const yahooSymbol = companyObj?.yahooSymbol || (companyObj?.symbol
+    ? `${indexObj.value?.startsWith("BSE") && companyObj.bseCode ? companyObj.bseCode : companyObj.symbol}.${indexObj.value?.startsWith("BSE") ? "BO" : "NS"}`
+    : "");
+
+  useEffect(() => {
+    if (!dailyChart && indicatorName === "late-session") setIndicatorName("rsi");
+  }, [dailyChart, indicatorName]);
+
+  useEffect(() => {
+    if (!dailyChart || indicatorName !== "late-session") return;
+    let active = true;
+    setLateSessionMoves({});
+    setLateSessionStatus("Loading intraday history…");
+    const load = async () => {
+      if (!yahooSymbol) {
+        if (active) setLateSessionStatus("Intraday symbol unavailable.");
+        return;
+      }
+      try {
+        const fromDate = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
+        const quotes = await getFinanceDataAction({ symbol: yahooSymbol, interval: "5m", fromDate });
+        if (!active) return;
+        if (!Array.isArray(quotes)) {
+          setLateSessionStatus("Could not load intraday history.");
+          return;
+        }
+        const moves = calculateLateSessionMoves(quotes);
+        setLateSessionMoves(moves);
+        setLateSessionStatus(Object.keys(moves).length ? "2:45–3:15 PM IST · 5-minute data · up to 30 days" : "Intraday history unavailable for this symbol.");
+      } catch {
+        if (active) setLateSessionStatus("Could not load intraday history.");
+      }
+    };
+    load();
+    const timer = window.setInterval(() => {
+      const ist = new Date(Date.now() + 330 * 60000);
+      const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+      if (ist.getUTCDay() >= 1 && ist.getUTCDay() <= 5 && minutes >= 885 && minutes <= 920) load();
+    }, 60000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [dailyChart, indicatorName, yahooSymbol]);
 
   useEffect(() => {
     if (!vwapAvailable && indicatorName.startsWith("vwap")) setIndicatorName("rsi");
@@ -292,11 +339,13 @@ const CandleStickChart = () => {
           handleWatchListClick={handleWatchListClick}
           companyObj={companyObj}
           vwapAvailable={vwapAvailable}
+          dailyChart={dailyChart}
           isOpen={isSidebarOpen}
           onToggle={setSidebarOpen}
         />
 
         <main className="mainChart" id="main-content">
+          {dailyChart && indicatorName === "late-session" && <p role="status">{lateSessionStatus}</p>}
           <div>
             <div className="headerContent">
               {/* Primary visible H1 heading for Googlebot and screen readers */}
@@ -477,6 +526,7 @@ const CandleStickChart = () => {
                     measurementEnable={measurementEnable}
                     textEnable={textEnable}
                     indicatorName={indicatorName}
+                    lateSessionMoves={lateSessionMoves}
                     showEma9And20={showEma9And20}
                     positionName={positionName}
                     shapeName={shapeName}
