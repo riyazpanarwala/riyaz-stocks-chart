@@ -79,15 +79,22 @@ export function buildBreakoutPlan({
   estDelta = 0.75,
   now = Date.now(),
 }) {
-  const entryOptionPrice = ltp > 0 ? ltp : (ask > 0 ? ask : 0);
-  const spotRisk = Math.round(pitch * 0.45);
+  const entryOptionPrice = ask > 0 ? ask : (ltp > 0 ? ltp : 0);
+  // Scale spot risk with both strike pitch and underlying level (~0.15% of spot)
+  // so high-priced indices like SENSEX/NIFTY aren't stopped out by 1-minute noise.
+  const pctSpotRisk = spot > 0 ? Math.round(spot * 0.0015) : 0;
+  const spotRisk = Math.max(1, Math.round(pitch * 0.75), pctSpotRisk);
   const spotStop = isBull ? Math.round(spot - spotRisk) : Math.round(spot + spotRisk);
   const spotTgt1 = isBull ? Math.round(spot + spotRisk * 1.5) : Math.round(spot - spotRisk * 1.5);
   const spotTgt2 = isBull ? Math.round(spot + spotRisk * 2.2) : Math.round(spot - spotRisk * 2.2);
 
-  const optStop = Math.max(1, Math.round(entryOptionPrice - spotRisk * estDelta));
-  const optTgt1 = Math.round(entryOptionPrice + (spotRisk * 1.5) * estDelta);
-  const optTgt2 = Math.round(entryOptionPrice + (spotRisk * 2.2) * estDelta);
+  // Enforce a minimum 12% option-premium noise buffer so expensive ITM/ATM contracts
+  // (e.g. SENSEX ₹500+) don't get wicked out by normal bid-ask spread & IV jitter.
+  const minOptRisk = entryOptionPrice > 0 ? entryOptionPrice * 0.12 : 0;
+  const optRisk = Math.max(1, Math.round(Math.max(spotRisk * estDelta, minOptRisk)));
+  const optStop = Math.max(1, Math.round(entryOptionPrice - optRisk));
+  const optTgt1 = Math.round(entryOptionPrice + optRisk * 1.5);
+  const optTgt2 = Math.round(entryOptionPrice + optRisk * 2.2);
 
   return {
     key: signalKey,

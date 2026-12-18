@@ -16,13 +16,13 @@ test("resolveLockedPlan locks entry, stop, and targets and keeps them constant a
   });
 
   assert.ok(initial);
-  assert.equal(initial.entryOptionPrice, 503.3);
+  assert.equal(initial.entryOptionPrice, 504);
   assert.equal(initial.entrySpot, 84852.7);
-  assert.equal(initial.spotStop, 84898);
-  assert.equal(initial.spotTgt1, 84785);
-  assert.equal(initial.spotTgt2, 84754);
-  assert.equal(initial.optStop, 470);
-  assert.equal(initial.optTgt1, 554);
+  assert.equal(initial.spotStop, 84980);
+  assert.equal(initial.spotTgt1, 84662);
+  assert.equal(initial.spotTgt2, 84573);
+  assert.equal(initial.optStop, 409);
+  assert.equal(initial.optTgt1, 647);
 
   // Subsequent live tick with moved spot and ltp must preserve the locked plan unchanged
   const nextTick = resolveLockedPlan(initial, {
@@ -37,9 +37,9 @@ test("resolveLockedPlan locks entry, stop, and targets and keeps them constant a
   });
 
   assert.strictEqual(nextTick, initial);
-  assert.equal(nextTick.entryOptionPrice, 503.3);
-  assert.equal(nextTick.spotTgt1, 84785);
-  assert.equal(nextTick.optTgt1, 554);
+  assert.equal(nextTick.entryOptionPrice, 504);
+  assert.equal(nextTick.spotTgt1, 84662);
+  assert.equal(nextTick.optTgt1, 647);
 });
 
 test("resolveLockedPlan clears when signal disappears and locks fresh levels on a new signal", () => {
@@ -136,4 +136,19 @@ test("selectRecommendedOption picks 1-ITM under cap and steps to ATM when 1-ITM 
   assert.equal(bearCapped.strikeTag, "ATM");
   assert.equal(bearCapped.estDelta, 0.5);
   assert.equal(bearCapped.cappedToAtm, true);
+});
+
+test("buildBreakoutPlan enforces minimum 12% option risk buffer on high-premium SENSEX contracts", () => {
+  const plan = buildBreakoutPlan({
+    signalKey: "SENSEX|24-DEC-2026|PE|83200",
+    isBull: false,
+    spot: 83233,
+    pitch: 100,
+    ltp: 581.7,
+    estDelta: 0.5,
+  });
+  // 0.15% of 83233 = 125 pts spot risk; 12% of 581.7 = ~70 pts option risk (vs old 22.5 pts / 3.9%)
+  assert.equal(plan.spotRisk, 125);
+  assert.ok(plan.entryOptionPrice - plan.optStop >= 69, `Expected >= 69 pts SL buffer, got ${plan.entryOptionPrice - plan.optStop}`);
+  assert.ok(plan.optTgt1 - plan.entryOptionPrice >= 100);
 });

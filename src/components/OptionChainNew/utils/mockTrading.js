@@ -38,10 +38,13 @@ function round2(n) {
 }
 
 export const DEFAULT_AUTO_LIMITS = {
-  maxDailyAutoTrades: 6,
+  maxDailyAutoTrades: 10,
   maxConsecutiveLosses: 3,
+  maxDailyLossRs: 2000,
   cooldownMs: 5 * 60_000,
-  stopLossCooldownMs: 10 * 60_000,
+  stopLossCooldownMs: 15 * 60_000,
+  twoLossCooldownMs: 25 * 60_000,
+  twoLossMinStrength: 75,
   manualExitCooldownMs: 0,
   maxSignalAgeMs: 60_000,
 };
@@ -54,10 +57,14 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
   const {
     now = Date.now(),
     signalFirstSeenAt = null,
+    strength = null,
     maxDailyAutoTrades = DEFAULT_AUTO_LIMITS.maxDailyAutoTrades,
     maxConsecutiveLosses = DEFAULT_AUTO_LIMITS.maxConsecutiveLosses,
+    maxDailyLossRs = DEFAULT_AUTO_LIMITS.maxDailyLossRs,
     cooldownMs = DEFAULT_AUTO_LIMITS.cooldownMs,
     stopLossCooldownMs = DEFAULT_AUTO_LIMITS.stopLossCooldownMs,
+    twoLossCooldownMs = DEFAULT_AUTO_LIMITS.twoLossCooldownMs,
+    twoLossMinStrength = DEFAULT_AUTO_LIMITS.twoLossMinStrength,
     manualExitCooldownMs = DEFAULT_AUTO_LIMITS.manualExitCooldownMs,
     maxSignalAgeMs = DEFAULT_AUTO_LIMITS.maxSignalAgeMs,
   } = options;
@@ -74,14 +81,8 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
     .sort((a, b) => (b.exitTime ?? b.entryTime ?? 0) - (a.exitTime ?? a.entryTime ?? 0));
 
   if (closed.length > 0) {
-    const latest = closed[0];
-    const waitMs =
-      latest.exitReason === "STOP_LOSS"
-        ? stopLossCooldownMs
-        : latest.exitReason === "MANUAL_EXIT"
-          ? manualExitCooldownMs
-          : cooldownMs;
-    if (Number.isFinite(latest.exitTime) && now - latest.exitTime < waitMs) {
+    const realizedPnlRs = closed.reduce((sum, t) => sum + (t.pnlRs ?? 0), 0);
+    if (maxDailyLossRs > 0 && realizedPnlRs <= -Math.abs(maxDailyLossRs)) {
       return false;
     }
 
@@ -91,6 +92,23 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
       else break;
     }
     if (consecutiveLosses >= maxConsecutiveLosses) return false;
+
+    // After 2 consecutive losses, require higher conviction (75%+) before taking a 3rd trade
+    if (consecutiveLosses >= 2 && Number.isFinite(Number(strength)) && Number(strength) < twoLossMinStrength) {
+      return false;
+    }
+
+    const latest = closed[0];
+    const baseWaitMs =
+      latest.exitReason === "STOP_LOSS"
+        ? stopLossCooldownMs
+        : latest.exitReason === "MANUAL_EXIT"
+          ? manualExitCooldownMs
+          : cooldownMs;
+    const waitMs = consecutiveLosses >= 2 ? Math.max(baseWaitMs, twoLossCooldownMs) : baseWaitMs;
+    if (Number.isFinite(latest.exitTime) && now - latest.exitTime < waitMs) {
+      return false;
+    }
   }
 
   return true;
@@ -200,7 +218,7 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
       : (hasSpot && (isBull ? spot >= next.spotTgt1 : spot <= next.spotTgt1));
     if (hitT1) {
       const profitLock = next.optTgt1 > next.entryPrice
-        ? round2(next.entryPrice + (next.optTgt1 - next.entryPrice) * 0.4)
+        ? round2(next.entryPrice + (next.optTgt1 - next.entryPrice) * 0.6)
         : next.entryPrice;
       next = {
         ...next,

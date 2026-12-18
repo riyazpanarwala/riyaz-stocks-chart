@@ -136,7 +136,7 @@ export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = f
 
   const sig = useMemo(() => {
     if (!rawSig) return null;
-    if (rawSig.rawSignal === "BUY CALL" || rawSig.rawSignal === "BUY PUT") return rawSig;
+    if (rawSig.rawSignal === "BUY CALL" || rawSig.rawSignal === "BUY PUT") return { ...rawSig, isLatched: false };
     const nowMs = now || Date.now();
     if (
       marketOpen &&
@@ -147,6 +147,7 @@ export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = f
     ) {
       return {
         ...latchedSig.sig,
+        isLatched: true,
         pcr: rawSig.pcr,
         pcrBias: rawSig.pcrBias,
         distToRes: rawSig.distToRes,

@@ -60,8 +60,8 @@ test("evaluateMockTradeTick activates breakeven trail after T1 and exits at TARG
   const afterT1 = evaluateMockTradeTick(trade, { spot: 24140, liveOptionPrice: 230, now: 2000 });
   assert.equal(afterT1.status, "OPEN");
   assert.equal(afterT1.t1Hit, true);
-  // 200 + (228 - 200) * 0.4 = 211.2
-  assert.equal(afterT1.trailingStop, 211.2);
+  // 200 + (228 - 200) * 0.6 = 216.8
+  assert.equal(afterT1.trailingStop, 216.8);
   assert.equal(afterT1.maxPrice, 230);
 
   const afterT2 = evaluateMockTradeTick(afterT1, { spot: 24156, liveOptionPrice: 242, now: 3000 });
@@ -173,10 +173,34 @@ test("canAutoEnterMockTrade enforces at most one open trade at a time across str
   assert.equal(canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|CE|84400", "SENSEX|10-DEC-2026|CE|84400", { now: 6 * 60_000 }), false);
   assert.equal(canAutoEnterMockTrade([closedCe], "SENSEX|10-DEC-2026|CE|84500", "SENSEX|10-DEC-2026|CE|84400", { now: 6 * 60_000 }), true);
 
-  // After STOP_LOSS, requires 10m cooldown
+  // After STOP_LOSS, requires 15m cooldown
   const stopped = closeMockTradeManually(openCe, { spot: 84300, liveOptionPrice: 170, reason: "STOP_LOSS", now: 2000 });
-  assert.equal(canAutoEnterMockTrade([stopped], "SENSEX|10-DEC-2026|CE|84500", null, { now: 8 * 60_000 }), false);
-  assert.equal(canAutoEnterMockTrade([stopped], "SENSEX|10-DEC-2026|CE|84500", null, { now: 11 * 60_000 }), true);
+  assert.equal(canAutoEnterMockTrade([stopped], "SENSEX|10-DEC-2026|CE|84500", null, { now: 11 * 60_000 }), false);
+  assert.equal(canAutoEnterMockTrade([stopped], "SENSEX|10-DEC-2026|CE|84500", null, { now: 16 * 60_000 }), true);
+
+  // After 2 consecutive losses, requires 25m cooldown AND 75%+ conviction
+  const twoLosses = [1, 2].map((i) =>
+    closeMockTradeManually(
+      createMockTrade({
+        signalKey: `L${i}`, symbol: "SENSEX", expiry: "10-DEC-2026", side: "CE", strike: 84400 + i * 100,
+        lotSize: 20, lots: 1, plan: samplePlan, now: i * 1000,
+      }),
+      { spot: 84300, liveOptionPrice: 170, reason: "STOP_LOSS", now: i * 1000 + 500 }
+    )
+  );
+  assert.equal(canAutoEnterMockTrade(twoLosses, "SENSEX|10-DEC-2026|PE|84800", null, { now: 20 * 60_000, strength: 80 }), false);
+  assert.equal(canAutoEnterMockTrade(twoLosses, "SENSEX|10-DEC-2026|PE|84800", null, { now: 26 * 60_000, strength: 65 }), false);
+  assert.equal(canAutoEnterMockTrade(twoLosses, "SENSEX|10-DEC-2026|PE|84800", null, { now: 26 * 60_000, strength: 75 }), true);
+
+  // Daily rupee loss cap (-₹2000) stops auto-trading even with fewer than 3 losses
+  const bigLoss = closeMockTradeManually(
+    createMockTrade({
+      signalKey: "BIG1", symbol: "NIFTY", expiry: "10-DEC-2026", side: "CE", strike: 25700,
+      lotSize: 65, lots: 1, plan: samplePlan, now: 1000,
+    }),
+    { spot: 25650, liveOptionPrice: 168, reason: "STOP_LOSS", now: 2000 } // -32 * 65 = -2080
+  );
+  assert.equal(canAutoEnterMockTrade([bigLoss], "NIFTY|10-DEC-2026|PE|25600", null, { now: 30 * 60_000, strength: 85 }), false);
 
   // 3 consecutive losses pause auto-trading for the day
   const threeLosses = [1, 2, 3].map((i) =>

@@ -81,8 +81,8 @@ export function useShoonyaLiveOrder({
       (s) => (s.strength ?? 0) >= 65 && ["BULLISH_BREAKOUT", "BEARISH_BREAKDOWN", "BULLISH_MOMENTUM", "BEARISH_MOMENTUM"].includes(s.type)
     );
     const pitch = strikePitch(rows, spot) || (instrument?.type === "index" ? 50 : 10);
-    const isBull = activeBreakout ? activeBreakout.type.includes("BULLISH") : sig?.rawSignal === "BUY CALL";
-    const isBear = activeBreakout ? activeBreakout.type.includes("BEARISH") : sig?.rawSignal === "BUY PUT";
+    const isBull = activeBreakout ? activeBreakout.type.includes("BULLISH") : (!sig?.isLatched && sig?.rawSignal === "BUY CALL");
+    const isBear = activeBreakout ? activeBreakout.type.includes("BEARISH") : (!sig?.isLatched && sig?.rawSignal === "BUY PUT");
     if (!isBull && !isBear) return null;
 
     const strength = activeBreakout ? activeBreakout.strength : (sig?.strength ?? 0);

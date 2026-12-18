@@ -90,11 +90,13 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   const candleBias = confirmedDirection({ candles: context.candles, now: context.now, spot, intervalMinutes });
 
 
+  const minCeMove = Math.max(0.5, (previousAtm?.CE?.lastPrice ?? 0) * 0.005);
+  const minPeMove = Math.max(0.5, (previousAtm?.PE?.lastPrice ?? 0) * 0.005);
   let priceBias = 0;
-  if (atmCeChg > 0 && atmPeChg < 0) {
+  if (atmCeChg >= minCeMove && atmPeChg <= -minPeMove) {
     priceBias = 1;
     bullScore += 25;
-  } else if (atmCeChg < 0 && atmPeChg > 0) {
+  } else if (atmCeChg <= -minCeMove && atmPeChg >= minPeMove) {
     priceBias = -1;
     bearScore += 25;
   }
@@ -153,8 +155,8 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   const side = rawSignal === "BUY CALL" ? "CE" : rawSignal === "BUY PUT" ? "PE" : null;
   const reversalSignal = rawSignal;
   const contract = side ? { strike: atm, side, expiry: atmRow?.[side]?.expiryDate, ...liquidQuote(atmRow?.[side], minVolume) } : null;
-  const target1Spot = side === "CE" ? (resistance[0] ?? closestRes) : (support[0] ?? closestSup);
-  const target2Spot = side === "CE" ? (resistance[1] ?? target1Spot) : (support[1] ?? target1Spot);
+  const target1Spot = side === "CE" ? (closestRes ?? resistance[0]) : (closestSup ?? support[0]);
+  const target2Spot = side === "CE" ? (resistance[1] ?? resistance[0] ?? target1Spot) : (support[1] ?? support[0] ?? target1Spot);
   const plan = side ? buildPositionPlan({ side, entryPrice: contract.ask, spot,
     invalidationSpot: side === "CE" ? closestSup : closestRes,
     targetSpot: target1Spot,

@@ -81,12 +81,12 @@ export function useMockTrading({
       (s) => (s.strength ?? 0) >= 65 && ["BULLISH_BREAKOUT", "BEARISH_BREAKDOWN", "BULLISH_MOMENTUM", "BEARISH_MOMENTUM"].includes(s.type)
     );
     const pitch = strikePitch(rows, spot) || (instrument?.type === "index" ? 50 : 10);
-    const isBull = activeBreakout ? activeBreakout.type.includes("BULLISH") : sig?.rawSignal === "BUY CALL";
-    const isBear = activeBreakout ? activeBreakout.type.includes("BEARISH") : sig?.rawSignal === "BUY PUT";
+    const isBull = activeBreakout ? activeBreakout.type.includes("BULLISH") : (!sig?.isLatched && sig?.rawSignal === "BUY CALL");
+    const isBear = activeBreakout ? activeBreakout.type.includes("BEARISH") : (!sig?.isLatched && sig?.rawSignal === "BUY PUT");
     if (!isBull && !isBear) return null;
 
     const strength = activeBreakout ? activeBreakout.strength : (sig?.strength ?? 0);
-    if (!activeBreakout && strength < 50) return null;
+    if (!activeBreakout && strength < 65) return null;
 
     const selection = selectRecommendedOption({
       rows,
@@ -97,7 +97,7 @@ export function useMockTrading({
       activeBreakout,
       lotSize: instrument?.lot ?? 1,
     });
-    if (!selection) return null;
+    if (!selection || !selection.quote?.valid) return null;
 
     const { strike: recommendedStrike, side, ltp, ask, estDelta } = selection;
     const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}`;
@@ -148,7 +148,11 @@ export function useMockTrading({
       signalFirstSeenRef.current.key === signalKey ? signalFirstSeenRef.current.at : now;
 
     setTrades((prev) => {
-      if (!canAutoEnterMockTrade(prev, signalKey, lastEnteredSignalRef.current, { now, signalFirstSeenAt })) return prev;
+      if (!canAutoEnterMockTrade(prev, signalKey, lastEnteredSignalRef.current, {
+        now,
+        signalFirstSeenAt,
+        strength: activeSignalInfo.strength,
+      })) return prev;
       lastEnteredSignalRef.current = signalKey;
       const trade = createMockTrade({
         ...activeSignalInfo,
