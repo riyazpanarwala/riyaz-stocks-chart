@@ -99,6 +99,10 @@ const CandleStickChart = () => {
         const fromDate = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
         const quotes = await getFinanceDataAction({ symbol: yahooSymbol, interval: "5m", fromDate });
         if (!active) return;
+        if (!Array.isArray(quotes)) {
+          setLateSessionStatus("Could not load intraday history.");
+          return;
+        }
         const moves = calculateLateSessionMoves(quotes);
         setLateSessionMoves(moves);
         setLateSessionStatus(Object.keys(moves).length ? "2:45–3:15 PM IST · 5-minute data · up to 30 days" : "Intraday history unavailable for this symbol.");
