@@ -55,6 +55,7 @@ import BolingerChart from "./BolingerChart";
 import VWAPChart from "./VWAPChart";
 import MACrossOverChart from "./MACrossOverChart";
 import CorporateEventsChart from "./CorporateEventsChart";
+import LateSessionDots from "./LateSessionDots";
 import technicalAnalysis from "../technical-analysis/index.js";
 import { useThemeColors } from "./useThemeColors";
 const { analyzeMarketStructure } = technicalAnalysis;
@@ -109,6 +110,7 @@ const FinanceChart = ({
   patternName,
   showCorporateEvents = true,
   onSelectCorporateEvent,
+  lateSessionMoves,
 }) => {
   const [trendLines, setTrendLines] = useState([]);
   const [textList, setTextList] = useState([]);
@@ -358,6 +360,10 @@ const FinanceChart = ({
           stroke={openCloseColor}
           candleStrokeWidth={0.5}
         />
+
+        {indicatorName === "late-session" && lateSessionMoves && (
+          <LateSessionDots moves={lateSessionMoves} />
+        )}
 
         {showCorporateEvents ? (
           <CorporateEventsChart
