@@ -41,6 +41,9 @@ export function MockTradingPanel({
   lots,
   setLots,
   activeSignalInfo,
+  autoMockStatus = null,
+  crossSymbolOpenTrades = [],
+  currentSymbol = null,
   placeManualMockTrade,
   closeTrade,
   deleteTrade,
@@ -73,6 +76,8 @@ export function MockTradingPanel({
     { label: "REALIZED P&L", value: fmtRs(stats.realizedPnlRs), color: stats.realizedPnlRs >= 0 ? C.green : C.red },
     { label: "UNREALIZED P&L", value: fmtRs(stats.unrealizedPnlRs), color: stats.unrealizedPnlRs >= 0 ? C.green : C.red },
     { label: "FINAL DAY P&L", value: fmtRs(stats.netPnlRs), color: stats.netPnlRs >= 0 ? C.green : C.red },
+    { label: "EST. CHARGES", value: fmtRs(-(stats.estChargesRs ?? 0)), color: (stats.estChargesRs ?? 0) > 0 ? C.yellow : C.muted },
+    { label: "NET AFTER CHARGES", value: fmtRs(stats.afterChargesPnlRs ?? stats.netPnlRs), color: (stats.afterChargesPnlRs ?? stats.netPnlRs) >= 0 ? C.green : C.red },
     { label: "PROFIT FACTOR", value: Number.isFinite(stats.profitFactor) ? stats.profitFactor.toFixed(2) : "∞", color: stats.profitFactor >= 1.5 ? C.green : C.yellow },
     { label: "MAX DRAWDOWN", value: `₹${stats.maxDrawdownRs.toLocaleString("en-IN")}`, color: stats.maxDrawdownRs > 0 ? C.red : C.muted },
   ];
@@ -107,6 +112,22 @@ export function MockTradingPanel({
           >
             Auto-Mock: {autoMock ? "ON" : "OFF"}
           </button>
+
+          {autoMock && isViewingToday && autoMockStatus?.blocked && (
+            <span
+              style={{
+                padding: "4px 9px",
+                borderRadius: 6,
+                fontSize: 10,
+                fontWeight: 700,
+                border: `1px solid ${autoMockStatus.reason === "COOLDOWN" ? C.yellow : C.red}`,
+                background: autoMockStatus.reason === "COOLDOWN" ? "#2b220a" : C.redBg,
+                color: autoMockStatus.reason === "COOLDOWN" ? C.yellow : C.red,
+              }}
+            >
+              {autoMockStatus.label}
+            </span>
+          )}
 
           <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: C.muted }}>
             Lots:
@@ -230,6 +251,18 @@ export function MockTradingPanel({
           )}
         </div>
       </div>
+
+      {/* Cross-symbol open trade warning */}
+      {isViewingToday && crossSymbolOpenTrades.length > 0 && (
+        <div style={{
+          background: "#2b220a", border: `1px solid ${C.yellow}`, borderRadius: 8, padding: "8px 12px",
+          fontSize: 11, color: C.yellow, fontWeight: 600,
+        }}>
+          ⚠️ Open mock trade on{" "}
+          <b>{crossSymbolOpenTrades.map((t) => `${t.symbol} ${t.strike} ${t.side} (${t.expiry})`).join(", ")}</b>{" "}
+          is paused from live SL/target ticks while viewing <b>{currentSymbol ?? "another symbol"}</b>. Switch back to monitor it.
+        </div>
+      )}
 
       {/* Live Shoonya Order Banner / Open Position */}
       {liveOrder && (liveOrder.lastOrderMessage || liveOrder.livePosition) && (

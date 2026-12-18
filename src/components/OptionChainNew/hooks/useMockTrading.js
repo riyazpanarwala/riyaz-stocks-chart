@@ -8,6 +8,7 @@ import {
   computeMockStats,
   createMockTrade,
   evaluateMockTradeTick,
+  getAutoMockBlockStatus,
   getTradingDateKey,
   isPlausibleOptionPrice,
 } from "../utils/mockTrading.js";
@@ -178,9 +179,23 @@ export function useMockTrading({
     return map;
   }, [trades, rows, instrument?.symbol, activeExpiry, spot]);
 
-  // Evaluate open trades tick-by-tick for SL / T1-Trail / T2 / 40-min Time Stop
+  // Evaluate open trades tick-by-tick for SL / T1-Trail / T2 / 40-min Time Stop,
+  // and auto-square-off at the intraday cutoff (15:20 IST, or 23:20 IST for MCX)
   useEffect(() => {
-    if (!rows?.length || !(spot > 0)) return;
+    const isCommodity = instrument?.type === "commodity";
+    const cutoff = isCommodity ? "23:20" : "15:20";
+    let istTime = "";
+    try {
+      istTime = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(now);
+    } catch { /* ignore */ }
+    const pastEodCutoff = Boolean(istTime && istTime >= cutoff);
+
+    if ((!rows?.length || !(spot > 0)) && !pastEodCutoff) return;
     setTrades((prev) => {
       let changed = false;
       const next = prev.map((t) => {
@@ -190,13 +205,22 @@ export function useMockTrading({
         const leg = rows.find((r) => r.strikePrice === t.strike)?.[t.side];
         const quote = liquidQuote(leg);
         const liveOptionPrice = quote.bid > 0 ? quote.bid : (leg?.lastPrice ?? 0);
+        if (pastEodCutoff) {
+          changed = true;
+          return closeMockTradeManually(t, {
+            spot: spot > 0 ? spot : t.entrySpot,
+            liveOptionPrice: isPlausibleOptionPrice(liveOptionPrice, t.entryPrice, spot) ? liveOptionPrice : t.entryPrice,
+            reason: "EOD_AUTO_SQUARE_OFF",
+            now,
+          });
+        }
         const updated = evaluateMockTradeTick(t, { spot, liveOptionPrice, now });
         if (updated !== t) changed = true;
         return updated;
       });
       return changed ? next : prev;
     });
-  }, [rows, spot, instrument?.symbol, activeExpiry, now]);
+  }, [rows, spot, instrument?.symbol, instrument?.type, activeExpiry, now]);
 
   const placeManualMockTrade = useCallback(() => {
     if (!activeSignalInfo) return false;
@@ -256,6 +280,14 @@ export function useMockTrading({
   }, []);
 
   const stats = useMemo(() => computeMockStats(trades, livePricesById), [trades, livePricesById]);
+  const autoMockStatus = useMemo(
+    () => getAutoMockBlockStatus(trades, { now, strength: activeSignalInfo?.strength }),
+    [trades, now, activeSignalInfo?.strength]
+  );
+  const crossSymbolOpenTrades = useMemo(
+    () => trades.filter((t) => t.status === "OPEN" && (t.symbol !== instrument?.symbol || (activeExpiry && t.expiry !== activeExpiry))),
+    [trades, instrument?.symbol, activeExpiry]
+  );
 
   const dailySummaries = useMemo(() => {
     const dates = listLedgerDates(todayDateKey);
@@ -290,6 +322,9 @@ export function useMockTrading({
     lots,
     setLots,
     activeSignalInfo,
+    autoMockStatus,
+    crossSymbolOpenTrades,
+    currentSymbol: instrument?.symbol ?? null,
     placeManualMockTrade,
     closeTrade,
     deleteTrade,

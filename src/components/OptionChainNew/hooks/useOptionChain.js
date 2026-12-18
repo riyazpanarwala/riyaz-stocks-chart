@@ -105,7 +105,7 @@ export function useOptionChain(instrument, selectedExpiry = null) {
 
       if (rawDataRef.current?.timestamp) {
         const clonedPrev = cloneChainSnapshot(rawDataRef.current);
-        snapshotHistoryRef.current = snapshotHistoryRef.current.filter((s) => nowMs - s.at <= 105_000);
+        snapshotHistoryRef.current = snapshotHistoryRef.current.filter((s) => nowMs - s.at <= 240_000);
         snapshotHistoryRef.current.push({ at: nowMs, data: clonedPrev });
         lastSampleAtRef.current = nowMs;
         setPrevRawData(snapshotHistoryRef.current[0].data);
@@ -222,7 +222,7 @@ export function useOptionChain(instrument, selectedExpiry = null) {
     if (hasChanges) {
       const nowMs = Date.now();
       if (current.timestamp) {
-        snapshotHistoryRef.current = snapshotHistoryRef.current.filter((s) => nowMs - s.at <= 105_000);
+        snapshotHistoryRef.current = snapshotHistoryRef.current.filter((s) => nowMs - s.at <= 240_000);
         if (snapshotHistoryRef.current.length === 0 || nowMs - lastSampleAtRef.current >= 15_000) {
           snapshotHistoryRef.current.push({ at: nowMs, data: cloneChainSnapshot(current) });
           lastSampleAtRef.current = nowMs;

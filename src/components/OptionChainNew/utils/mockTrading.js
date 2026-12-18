@@ -49,6 +49,89 @@ export const DEFAULT_AUTO_LIMITS = {
   maxSignalAgeMs: 60_000,
 };
 
+export function getAutoMockBlockStatus(trades = [], options = {}) {
+  const {
+    now = Date.now(),
+    strength = null,
+    maxDailyAutoTrades = DEFAULT_AUTO_LIMITS.maxDailyAutoTrades,
+    maxConsecutiveLosses = DEFAULT_AUTO_LIMITS.maxConsecutiveLosses,
+    maxDailyLossRs = DEFAULT_AUTO_LIMITS.maxDailyLossRs,
+    cooldownMs = DEFAULT_AUTO_LIMITS.cooldownMs,
+    stopLossCooldownMs = DEFAULT_AUTO_LIMITS.stopLossCooldownMs,
+    twoLossCooldownMs = DEFAULT_AUTO_LIMITS.twoLossCooldownMs,
+    twoLossMinStrength = DEFAULT_AUTO_LIMITS.twoLossMinStrength,
+    manualExitCooldownMs = DEFAULT_AUTO_LIMITS.manualExitCooldownMs,
+  } = options;
+
+  if (trades.some((t) => t.status === "OPEN")) {
+    return { blocked: true, reason: "OPEN_POSITION", label: "Position open (1 max)", remainingMs: 0 };
+  }
+  if (trades.length >= maxDailyAutoTrades) {
+    return { blocked: true, reason: "MAX_TRADES", label: `Daily cap (${maxDailyAutoTrades} trades) reached`, remainingMs: 0 };
+  }
+
+  const closed = trades
+    .filter((t) => t.status === "CLOSED")
+    .sort((a, b) => (b.exitTime ?? b.entryTime ?? 0) - (a.exitTime ?? a.entryTime ?? 0));
+
+  if (closed.length > 0) {
+    const realizedPnlRs = closed.reduce((sum, t) => sum + (t.pnlRs ?? 0), 0);
+    if (maxDailyLossRs > 0 && realizedPnlRs <= -Math.abs(maxDailyLossRs)) {
+      return { blocked: true, reason: "DAILY_LOSS_CAP", label: `Paused: -₹${Math.abs(maxDailyLossRs)} daily loss cap`, remainingMs: 0 };
+    }
+
+    let consecutiveLosses = 0;
+    for (const t of closed) {
+      if ((t.pnlRs ?? 0) < 0) consecutiveLosses += 1;
+      else break;
+    }
+    if (consecutiveLosses >= maxConsecutiveLosses) {
+      return { blocked: true, reason: "CONSECUTIVE_LOSSES", label: `Paused: ${maxConsecutiveLosses} consecutive losses`, remainingMs: 0 };
+    }
+
+    const latest = closed[0];
+    const baseWaitMs =
+      latest.exitReason === "STOP_LOSS"
+        ? stopLossCooldownMs
+        : latest.exitReason === "MANUAL_EXIT"
+          ? manualExitCooldownMs
+          : cooldownMs;
+    const waitMs = consecutiveLosses >= 2 ? Math.max(baseWaitMs, twoLossCooldownMs) : baseWaitMs;
+    if (Number.isFinite(latest.exitTime) && now - latest.exitTime < waitMs) {
+      const remainingMs = waitMs - (now - latest.exitTime);
+      const mins = Math.max(1, Math.ceil(remainingMs / 60_000));
+      return {
+        blocked: true,
+        reason: "COOLDOWN",
+        label: `Cooldown: ${mins}m left${consecutiveLosses >= 2 ? " (2-loss)" : ""}`,
+        remainingMs,
+      };
+    }
+
+    if (consecutiveLosses >= 2 && Number.isFinite(Number(strength)) && Number(strength) < twoLossMinStrength) {
+      return {
+        blocked: true,
+        reason: "LOW_STRENGTH_AFTER_2_LOSSES",
+        label: `Waiting for ${twoLossMinStrength}%+ setup (2-loss guard)`,
+        remainingMs: 0,
+      };
+    }
+  }
+
+  return { blocked: false, reason: null, label: "Ready", remainingMs: 0 };
+}
+
+export function estimateMockChargesRs(trade) {
+  if (!trade || trade.status !== "CLOSED") return 0;
+  const entry = Number(trade.entryPrice) || 0;
+  const exit = Number(trade.exitPrice) || 0;
+  const qty = Number(trade.qty) || 0;
+  if (!(entry > 0) || !(exit > 0) || !(qty > 0)) return 0;
+  // ~₹40 flat brokerage (₹20 buy + ₹20 sell) + ~0.12% statutory taxes/STT/exchange/GST/stamp
+  const turnover = (entry + exit) * qty;
+  return round2(40 + turnover * 0.0012);
+}
+
 export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalKey = null, options = {}) {
   if (!signalKey) return false;
   if (trades.some((t) => t.status === "OPEN")) return false;
@@ -305,6 +388,7 @@ export function computeMockStats(trades = [], livePricesById = {}) {
   let t1HitCount = 0;
   let realizedPnlRs = 0;
   let unrealizedPnlRs = 0;
+  let estChargesRs = 0;
   let grossWinRs = 0;
   let grossLossRs = 0;
 
@@ -340,6 +424,7 @@ export function computeMockStats(trades = [], livePricesById = {}) {
       closedCount += 1;
       const pnl = t.pnlRs ?? 0;
       realizedPnlRs += pnl;
+      estChargesRs += estimateMockChargesRs(t);
       if (bucket) {
         bucket.closed += 1;
         bucket.realizedPnlRs = round2(bucket.realizedPnlRs + pnl);
@@ -384,6 +469,8 @@ export function computeMockStats(trades = [], livePricesById = {}) {
     realizedPnlRs: round2(realizedPnlRs),
     unrealizedPnlRs: round2(unrealizedPnlRs),
     netPnlRs: round2(realizedPnlRs + unrealizedPnlRs),
+    estChargesRs: round2(estChargesRs),
+    afterChargesPnlRs: round2(realizedPnlRs + unrealizedPnlRs - estChargesRs),
     avgWinRs,
     avgLossRs,
     profitFactor,

@@ -7,7 +7,9 @@ import {
   closeMockTradeManually,
   computeMockStats,
   createMockTrade,
+  estimateMockChargesRs,
   evaluateMockTradeTick,
+  getAutoMockBlockStatus,
 } from "../../src/components/OptionChainNew/utils/mockTrading.js";
 
 const samplePlan = {
@@ -296,4 +298,28 @@ test("evaluateMockTradeTick does not exit STOP_LOSS when option price is profita
   const ticked = evaluateMockTradeTick(trade, { spot: 84433, liveOptionPrice: 314.1, now: 2000 });
   assert.equal(ticked.status, "OPEN");
   assert.equal(ticked.exitReason, null);
+});
+
+test("getAutoMockBlockStatus and estimateMockChargesRs report cooldowns, caps, and net after charges", () => {
+  const closedWin = closeMockTradeManually(
+    createMockTrade({
+      signalKey: "W1", symbol: "NIFTY", expiry: "22-DEC-2026", side: "CE", strike: 25700,
+      lotSize: 65, lots: 1, plan: samplePlan, now: 1000,
+    }),
+    { spot: 25750, liveOptionPrice: 210, reason: "TARGET_2", now: 2000 }
+  );
+  const charges = estimateMockChargesRs(closedWin);
+  assert.ok(charges > 40 && charges < 120, `Expected realistic charges, got ${charges}`);
+
+  const stats = computeMockStats([closedWin]);
+  assert.equal(stats.estChargesRs, charges);
+  assert.equal(stats.afterChargesPnlRs, Math.round((stats.netPnlRs - charges) * 100) / 100);
+
+  const cooldownStatus = getAutoMockBlockStatus([closedWin], { now: 2 * 60_000 });
+  assert.equal(cooldownStatus.blocked, true);
+  assert.equal(cooldownStatus.reason, "COOLDOWN");
+  assert.match(cooldownStatus.label, /Cooldown: 4m left/);
+
+  const readyStatus = getAutoMockBlockStatus([closedWin], { now: 6 * 60_000 });
+  assert.equal(readyStatus.blocked, false);
 });
