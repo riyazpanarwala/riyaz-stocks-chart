@@ -54,6 +54,7 @@ const CandleStickChart = () => {
   const [showCorporateEvents, setShowCorporateEvents] = useState(true);
   const [isSidebarOpen, setSidebarOpen] = useState(true);
   const [lateSessionMoves, setLateSessionMoves] = useState({});
+  const [lateSessionError, setLateSessionError] = useState("");
 
   const {
     intervalObj,
@@ -90,7 +91,12 @@ const CandleStickChart = () => {
     if (!dailyChart || indicatorName !== "late-session") return;
     let active = true;
     setLateSessionMoves({});
-    if (!upstoxKey || !/^\d{4}-\d{2}-\d{2}$/.test(latestChartDate)) return;
+    setLateSessionError("");
+    if (!upstoxKey) {
+      setLateSessionError("3 PM–close indicator is unavailable for this instrument.");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(latestChartDate)) return;
     const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
     const isToday = latestChartDate === today;
     const load = async () => {
@@ -102,10 +108,20 @@ const CandleStickChart = () => {
           getUpstoxCandlesAction({ ...request, interval: "minutes", apiInterval: 5 }),
           getUpstoxCandlesAction({ ...request, interval: "days", apiInterval: 1 }),
         ]);
-        if (!active || intraday?.error || daily?.error) return;
+        if (!active) return;
+        if (intraday?.error || daily?.error) {
+          setLateSessionError(intraday?.error
+            ? "Could not load the 3 PM opening price from Upstox."
+            : "Could not load the daily closing price from Upstox.");
+          return;
+        }
         const unpack = (response) => (response?.data?.candles || []).map((bar) => ({ date: bar[0], open: bar[1], close: bar[4] }));
-        setLateSessionMoves(calculateLateSessionMoves(unpack(intraday), unpack(daily), latestChartDate));
-      } catch { /* Leave the latest candle unmarked when data is unavailable. */ }
+        const moves = calculateLateSessionMoves(unpack(intraday), unpack(daily), latestChartDate);
+        setLateSessionMoves(moves);
+        setLateSessionError(moves[latestChartDate] ? "" : "3 PM–close indicator has no complete price data for this session.");
+      } catch {
+        if (active) setLateSessionError("Could not load 3 PM–close data from Upstox.");
+      }
     };
     load();
     const timer = window.setInterval(() => {
@@ -536,6 +552,9 @@ const CandleStickChart = () => {
                     }}
                   />
                 </div>
+                {dailyChart && indicatorName === "late-session" && lateSessionError && (
+                  <p role="status">{lateSessionError}</p>
+                )}
               </FullScreen>
             ) : (
               /* Show SEO intro while chart data is loading */
