@@ -30,7 +30,7 @@ import ChartActionMenu from "./ChartActionMenu.js";
 import TrendlyneChecklist from "./Trendlyne/TrendlyneChecklist.jsx";
 import StockSignalModal from "./StockSignalModal";
 import CorporateEventsModal from "./CorporateEventsModal.jsx";
-import { getFinanceDataAction } from "../app/actions/finance.js";
+import { getUpstoxCandlesAction } from "../app/actions/upstox.js";
 import { calculateLateSessionMoves } from "../engine/indicators/lateSessionMove.js";
 
 
@@ -54,7 +54,7 @@ const CandleStickChart = () => {
   const [showCorporateEvents, setShowCorporateEvents] = useState(true);
   const [isSidebarOpen, setSidebarOpen] = useState(true);
   const [lateSessionMoves, setLateSessionMoves] = useState({});
-  const [lateSessionStatus, setLateSessionStatus] = useState("");
+  const [lateSessionError, setLateSessionError] = useState("");
 
   const {
     intervalObj,
@@ -77,9 +77,11 @@ const CandleStickChart = () => {
     !companyObj?.nseIndex && !companyObj?.bseIndex;
 
   const dailyChart = intervalObj.value === "1d" && intradayObj.value !== "intraday";
-  const yahooSymbol = companyObj?.yahooSymbol || (companyObj?.symbol
-    ? `${indexObj.value?.startsWith("BSE") && companyObj.bseCode ? companyObj.bseCode : companyObj.symbol}.${indexObj.value?.startsWith("BSE") ? "BO" : "NS"}`
-    : "");
+  const segment = indexObj?.value;
+  const upstoxKey = ["NSE_EQ", "BSE_EQ", "NSE_INDEX", "BSE_INDEX"].includes(segment) && companyObj?.value
+    ? `${segment}|${companyObj.value}` : "";
+  const latestChartDate = typeof candleData?.at(-1)?.date === "string"
+    ? candleData.at(-1).date.slice(0, 10) : "";
 
   useEffect(() => {
     if (!dailyChart && indicatorName === "late-session") setIndicatorName("rsi");
@@ -89,35 +91,46 @@ const CandleStickChart = () => {
     if (!dailyChart || indicatorName !== "late-session") return;
     let active = true;
     setLateSessionMoves({});
-    setLateSessionStatus("Loading intraday history…");
+    setLateSessionError("");
+    if (!upstoxKey) {
+      setLateSessionError("3 PM–close indicator is unavailable for this instrument.");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(latestChartDate)) return;
+    const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+    const isToday = latestChartDate === today;
     const load = async () => {
-      if (!yahooSymbol) {
-        if (active) setLateSessionStatus("Intraday symbol unavailable.");
-        return;
-      }
+      if (isToday && Date.now() < Date.parse(`${today}T15:30:00+05:30`)) return;
       try {
-        const fromDate = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
-        const quotes = await getFinanceDataAction({ symbol: yahooSymbol, interval: "5m", fromDate });
+        const request = { type: isToday ? "intraday" : "historical", instrumentKey: upstoxKey,
+          ...(!isToday ? { fromDate: latestChartDate, toDate: latestChartDate } : {}) };
+        const [intraday, daily] = await Promise.all([
+          getUpstoxCandlesAction({ ...request, interval: "minutes", apiInterval: 5 }),
+          getUpstoxCandlesAction({ ...request, interval: "days", apiInterval: 1 }),
+        ]);
         if (!active) return;
-        if (!Array.isArray(quotes)) {
-          setLateSessionStatus("Could not load intraday history.");
+        if (intraday?.error || daily?.error) {
+          setLateSessionError(intraday?.error
+            ? "Could not load the 3 PM opening price from Upstox."
+            : "Could not load the daily closing price from Upstox.");
           return;
         }
-        const moves = calculateLateSessionMoves(quotes);
+        const unpack = (response) => (response?.data?.candles || []).map((bar) => ({ date: bar[0], open: bar[1], close: bar[4] }));
+        const moves = calculateLateSessionMoves(unpack(intraday), unpack(daily), latestChartDate);
         setLateSessionMoves(moves);
-        setLateSessionStatus(Object.keys(moves).length ? "2:45–3:15 PM IST · 5-minute data · up to 30 days" : "Intraday history unavailable for this symbol.");
+        setLateSessionError(moves[latestChartDate] ? "" : "3 PM–close indicator has no complete price data for this session.");
       } catch {
-        if (active) setLateSessionStatus("Could not load intraday history.");
+        if (active) setLateSessionError("Could not load 3 PM–close data from Upstox.");
       }
     };
     load();
     const timer = window.setInterval(() => {
       const ist = new Date(Date.now() + 330 * 60000);
       const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
-      if (ist.getUTCDay() >= 1 && ist.getUTCDay() <= 5 && minutes >= 885 && minutes <= 920) load();
+      if (isToday && ist.getUTCDay() >= 1 && ist.getUTCDay() <= 5 && minutes >= 930 && minutes <= 945) load();
     }, 60000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [dailyChart, indicatorName, yahooSymbol]);
+  }, [dailyChart, indicatorName, upstoxKey, latestChartDate]);
 
   useEffect(() => {
     if (!vwapAvailable && indicatorName.startsWith("vwap")) setIndicatorName("rsi");
@@ -345,7 +358,6 @@ const CandleStickChart = () => {
         />
 
         <main className="mainChart" id="main-content">
-          {dailyChart && indicatorName === "late-session" && <p role="status">{lateSessionStatus}</p>}
           <div>
             <div className="headerContent">
               {/* Primary visible H1 heading for Googlebot and screen readers */}
@@ -540,6 +552,9 @@ const CandleStickChart = () => {
                     }}
                   />
                 </div>
+                {dailyChart && indicatorName === "late-session" && lateSessionError && (
+                  <p role="status">{lateSessionError}</p>
+                )}
               </FullScreen>
             ) : (
               /* Show SEO intro while chart data is loading */
