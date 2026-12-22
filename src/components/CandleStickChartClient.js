@@ -115,6 +115,8 @@ const CandleStickChart = () => {
     const unpack = (response) =>
       (response?.data?.candles || []).map((bar) => ({ date: bar[0], open: bar[1], close: bar[4] }));
 
+    const noDataMessage = "3 PM–close indicator has no complete price data for this range.";
+
     const loadToday = async () => {
       if (!isTodayInChart || Date.now() < Date.parse(`${today}T15:30:00+05:30`)) return;
       try {
@@ -126,6 +128,7 @@ const CandleStickChart = () => {
         const todayMoves = calculateLateSessionMoves(unpack(intraday), unpack(daily), today);
         if (todayMoves[today]) {
           setLateSessionMoves((prev) => ({ ...prev, ...todayMoves }));
+          setLateSessionError((prev) => (prev === noDataMessage ? "" : prev));
         }
       } catch {
         // Ignore transient intraday refresh failures; historical dots remain visible.
@@ -201,13 +204,17 @@ const CandleStickChart = () => {
         }
 
         const moves = calculateLateSessionMoves(minuteCandles, dailyCandles);
-        setLateSessionMoves(moves);
+        setLateSessionMoves((prev) =>
+          moves[today] || !prev[today] ? moves : { ...moves, [today]: prev[today] }
+        );
 
         const moveCount = Object.keys(moves).length;
-        if (!moveCount) {
-          setLateSessionError("3 PM–close indicator has no complete price data for this range.");
+        if (dailyRes?.error) {
+          setLateSessionError("Could not load historical daily closing prices from Upstox.");
         } else if (failedWindows > 0) {
           setLateSessionError(`Loaded partial 3 PM–close history (${failedWindows}/${windows.length} windows failed).`);
+        } else if (!moveCount) {
+          setLateSessionError(noDataMessage);
         } else {
           setLateSessionError("");
         }
