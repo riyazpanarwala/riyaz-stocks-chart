@@ -9,6 +9,7 @@ import { C } from "./constants.js";
 import FO_LIST from "./FOlist.js";
 import { pcrLabel } from "./utils/formatters.js";
 import { playBreakoutChime } from "./utils/soundAlerts.js";
+import { sendOptionBuySignalTelegramAction } from "../../app/actions/optionSignalTelegram.js";
 
 // ── Hooks ─────────────────────────────────────────────────────
 import { useOptionChain }     from "./hooks/useOptionChain.js";
@@ -233,6 +234,29 @@ export default function App({ initialSymbol = null }) {
       if (soundEnabled) playBreakoutChime();
     }
   }, [breakoutSignals, soundEnabled, instrument?.symbol, activeExpiry]);
+
+  // ── Telegram alert trigger for confirmed BUY CALL / BUY PUT ─
+  const lastTelegramSignalRef = useRef(null);
+  useEffect(() => {
+    if (!sig || (sig.rawSignal !== "BUY CALL" && sig.rawSignal !== "BUY PUT")) return;
+    if (!sig.contract || !sig.tradePlan) return;
+    const triggerCandleTs = sig.emaStrategy?.entry1m?.triggerCandleTs ?? null;
+    const key = `${instrument?.symbol}:${activeExpiry}:${sig.contract.side}:${sig.contract.strike}:${triggerCandleTs ?? "na"}`;
+    if (key === lastTelegramSignalRef.current) return;
+    lastTelegramSignalRef.current = key;
+
+    sendOptionBuySignalTelegramAction({
+      symbol: instrument?.symbol,
+      expiry: activeExpiry,
+      rawSignal: sig.rawSignal,
+      spot: underlyingValue,
+      contract: sig.contract,
+      tradePlan: sig.tradePlan,
+      trend15m: sig.emaStrategy?.trend15m,
+      triggerCandleTs,
+      reason: sig.reason,
+    }).catch(() => {});
+  }, [sig, instrument?.symbol, activeExpiry, underlyingValue]);
 
   // ── Handlers ─────────────────────────────────────────────
   const handleSymbolChange = useCallback((ins) => setInstrument(ins), []);
