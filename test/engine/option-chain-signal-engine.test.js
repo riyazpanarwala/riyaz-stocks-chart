@@ -422,6 +422,43 @@ test("EMA 9/15 Strategy: Uses real Black-Scholes delta and attaches 40m theta bl
   assert.ok(Number.isFinite(sig.tradePlan.maxHoldTheta) && sig.tradePlan.maxHoldTheta > 0);
 });
 
+test("EMA 9/15 Strategy: Blocks BUY CALL when intraday option-chain flow is strongly bearish", () => {
+  // Previous snapshot -> current snapshot shows heavy Call short buildup & Put long buildup (bearish)
+  const prevRows = [
+    buildMockRow(24400, { ceOi: 10000, peOi: 90000 }),
+    buildMockRow(24500, { ceOi: 50000, peOi: 100000, ceLtp: 140, peLtp: 90 }),
+    buildMockRow(24550, { ceOi: 60000, peOi: 80000, ceLtp: 120, peLtp: 100 }),
+    buildMockRow(24650, { ceOi: 200000, peOi: 10000, ceLtp: 70, peLtp: 160 }),
+    buildMockRow(24750, { ceOi: 180000, peOi: 10000 }),
+    buildMockRow(24850, { ceOi: 150000, peOi: 10000 }),
+  ];
+  const currRows = [
+    buildMockRow(24400, { ceOi: 10000, peOi: 90000 }),
+    buildMockRow(24500, { ceOi: 80000, peOi: 120000, ceLtp: 128, peLtp: 102 }),
+    buildMockRow(24550, { ceOi: 95000, peOi: 100000, ceLtp: 108, peLtp: 114 }),
+    buildMockRow(24650, { ceOi: 230000, peOi: 10000, ceLtp: 62, peLtp: 172 }),
+    buildMockRow(24750, { ceOi: 180000, peOi: 10000 }),
+    buildMockRow(24850, { ceOi: 150000, peOi: 10000 }),
+  ];
+
+  const sig = generateSignal(currRows, 24550, 0.85, 24538, {
+    now: NOW,
+    marketOpen: true,
+    prevRows,
+    timestamp: NOW - 10_000,
+    prevTimestamp: NOW - 40_000,
+    expiry: EXPIRY,
+    prevExpiry: EXPIRY,
+    candles15m: bullish15mCandles(),
+    candles1m: bullish1mCrossReturn(),
+  });
+
+  assert.equal(sig.activity.bias, -1);
+  assert.equal(sig.rawSignal, "NO TRADE");
+  assert.match(sig.reason, /conflicts with 15m bullish trend/i);
+  assert.equal(sig.emaStrategy.checklist.find((c) => c.id === "oiNoConflict")?.passed, false);
+});
+
 test("EMA 9/15 Strategy: Neutral / empty data handled gracefully", () => {
   const emptySig = generateSignal([], 0, 0, 0);
   assert.equal(emptySig.rawSignal, "NO TRADE");

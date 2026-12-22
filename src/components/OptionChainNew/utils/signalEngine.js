@@ -614,6 +614,10 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     }
   }
 
+  const oiConflict =
+    (trend15m.direction === 1 && activity.bias === -1) ||
+    (trend15m.direction === -1 && activity.bias === 1);
+
   let rawSignal = "NO TRADE";
   if (
     marketReady &&
@@ -621,6 +625,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     trend15m.direction !== 0 &&
     !trend15m.emaFlat &&
     trend15m.emaAligned &&
+    !oiConflict &&
     entry1m.triggered &&
     quote.valid &&
     plan?.riskRewardRatio >= MIN_RISK_REWARD
@@ -657,6 +662,10 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     reason = trend15m.reason;
   } else if (!trend15m.emaAligned) {
     reason = trend15m.reason;
+  } else if (oiConflict) {
+    reason = trend15m.direction === 1
+      ? "Option-chain positioning conflicts with 15m bullish trend (inferred bearish flow)."
+      : "Option-chain positioning conflicts with 15m bearish trend (inferred bullish flow).";
   } else if (!entry1m.triggered) {
     reason = entry1m.reason;
   } else if (!candleFresh) {
@@ -693,6 +702,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     { id: "crossReturn", label: "1m cross-and-return setup completed", passed: entry1m.triggered },
     { id: "momentumClose", label: "1m candle closed with momentum", passed: entry1m.triggered && entry1m.momentumOk },
     { id: "slTarget", label: "Stop-loss & 1:2 target identified", passed: Boolean(plan?.eligible) },
+    { id: "oiNoConflict", label: "Option-chain flow does not conflict", passed: !oiConflict },
     { id: "liquidity", label: "Option quote liquid (spread ≤ 3%)", passed: quote.valid },
   ];
 
