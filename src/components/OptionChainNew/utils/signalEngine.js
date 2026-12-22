@@ -15,6 +15,7 @@ import {
   beforeEntryCutoff,
   buildPositionPlan,
   expiryIsActive,
+  isFresh,
   liquidQuote,
   marketTimestamp,
 } from "./tradeRules.js";
@@ -32,6 +33,10 @@ const DEFAULT_FLAT_SLOPE_PCT = 0.0005; // 0.05% over slopeLookback bars (~12 pts
 const DEFAULT_SLOPE_LOOKBACK = 3;
 const DEFAULT_PULLBACK_LOOKBACK = 30;
 const MIN_RISK_REWARD = 2;
+const MIN_BODY_RATIO = 0.5;
+const MIN_RISK_PCT = 0.0005; // 0.05% of spot (~12 pts on NIFTY @ 24k)
+const MAX_RISK_PCT = 0.002;  // 0.20% of spot (~48 pts on NIFTY @ 24k)
+const MAX_CANDLE_AGE_MS = 3 * 60_000; // 3 minutes max lag on latest 1m trigger candle
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -299,7 +304,12 @@ export function evaluateEntry1m(candles1m = [], trendDirection = 0, options = {}
 
   const onTrendSide = trendDirection === 1 ? isAboveBoth : isBelowBoth;
   const onOppositeSide = trendDirection === 1 ? isBelowBoth : isAboveBoth;
-  const momentumOk = trendDirection === 1 ? curr.close > curr.open : curr.close < curr.open;
+  const candleRange = curr.high - curr.low;
+  const candleBody = Math.abs(curr.close - curr.open);
+  const minBodyRatio = options.minBodyRatio ?? MIN_BODY_RATIO;
+  const bodyRatioOk = candleRange > 0 && candleBody / candleRange >= minBodyRatio;
+  const momentumOk =
+    (trendDirection === 1 ? curr.close > curr.open : curr.close < curr.open) && bodyRatioOk;
 
   const startIdx = Math.max(slowPeriod - 1, i - pullbackLookback);
 
@@ -487,11 +497,21 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
 
   const isCommodity = Boolean(context.isCommodity);
   const minVolume = isCommodity ? 50 : 1000;
+  const quoteFresh = context.timestamp == null || isFresh(context.timestamp, now);
+  const triggerCandleCloseTs = entry1m.triggerCandleTs != null
+    ? marketTimestamp(entry1m.triggerCandleTs) + EMA_ENTRY_INTERVAL_MINUTES * 60_000
+    : NaN;
+  const candleFresh = !entry1m.triggered || (
+    Number.isFinite(triggerCandleCloseTs) &&
+    triggerCandleCloseTs <= now + 5000 &&
+    now - triggerCandleCloseTs <= MAX_CANDLE_AGE_MS
+  );
   const marketReady =
     context.marketOpen === true &&
     beforeEntryCutoff(now, isCommodity) &&
     Number.isFinite(spot) &&
     spot > 0 &&
+    quoteFresh &&
     expiryIsActive(atmRow?.CE?.expiryDate, now, isCommodity) &&
     expiryIsActive(atmRow?.PE?.expiryDate, now, isCommodity);
 
@@ -501,10 +521,17 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   // Build SL & real structure-based target plan from pullback swing + opposing OI walls
   let plan = null;
   let blockedByWall = null;
+  let riskBoundReason = null;
   if (candidateSide && entry1m.triggered && Number.isFinite(entry1m.pullbackSwing)) {
     const dir = candidateSide === "CE" ? 1 : -1;
     const riskPoints = dir * (spot - entry1m.pullbackSwing);
-    if (riskPoints > 0) {
+    const minRiskPoints = spot * MIN_RISK_PCT;
+    const maxRiskPoints = spot * MAX_RISK_PCT;
+    if (riskPoints > 0 && riskPoints < minRiskPoints) {
+      riskBoundReason = `Stop-loss distance (${round(riskPoints)} pts) is too tight (< ${round(minRiskPoints)} pts) — likely 1m noise.`;
+    } else if (riskPoints > maxRiskPoints) {
+      riskBoundReason = `Stop-loss distance (${round(riskPoints)} pts) is too wide (> ${round(maxRiskPoints)} pts) — skip chasing.`;
+    } else if (riskPoints > 0) {
       // topResistance / topSupport are sorted by OI desc; re-sort by distance from spot
       const walls = (candidateSide === "CE" ? resistance : support)
         .filter((lvl) => Number.isFinite(lvl) && dir * (lvl - spot) > 0)
@@ -535,6 +562,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   let rawSignal = "NO TRADE";
   if (
     marketReady &&
+    candleFresh &&
     trend15m.direction !== 0 &&
     !trend15m.emaFlat &&
     trend15m.emaAligned &&
@@ -565,19 +593,24 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
 
   let reason;
   if (!marketReady) {
-    reason = "Waiting for active market session and valid expiry.";
+    reason = !quoteFresh
+      ? "Option chain quote is stale — waiting for a fresh snapshot."
+      : "Waiting for active market session and valid expiry.";
   } else if (trend15m.direction === 0) {
     reason = trend15m.reason;
   } else if (!trend15m.emaAligned) {
     reason = trend15m.reason;
   } else if (!entry1m.triggered) {
     reason = entry1m.reason;
+  } else if (!candleFresh) {
+    reason = "Latest 1m trigger candle is stale (> 3m old) — waiting for fresh candles.";
   } else if (!quote.valid) {
     reason = `${candidateSide} option quote is illiquid or bid-ask spread exceeds 3%.`;
   } else if (!plan) {
-    reason = blockedByWall != null
-      ? `Opposing OI wall at ${blockedByWall} leaves less than 1:${MIN_RISK_REWARD} risk-to-reward.`
-      : `No valid stop-loss or 1:${MIN_RISK_REWARD} risk-to-reward from recent pullback swing.`;
+    reason = riskBoundReason
+      ?? (blockedByWall != null
+        ? `Opposing OI wall at ${blockedByWall} leaves less than 1:${MIN_RISK_REWARD} risk-to-reward.`
+        : `No valid stop-loss or 1:${MIN_RISK_REWARD} risk-to-reward from recent pullback swing.`);
   } else {
     reason =
       rawSignal === "BUY CALL"

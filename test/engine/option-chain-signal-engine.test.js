@@ -286,6 +286,77 @@ test("EMA 9/15 Strategy: 1m pullback in progress or missing momentum does NOT tr
   assert.equal(sig.rawSignal, "NO TRADE");
 });
 
+test("EMA 9/15 Strategy: Rejects weak doji body, out-of-range SL, and stale quote/candles", () => {
+  const rows = [
+    buildMockRow(24400, { ceOi: 10000, peOi: 90000 }),
+    buildMockRow(24500, { ceOi: 10000, peOi: 120000 }),
+    buildMockRow(24550, { ceOi: 10000, peOi: 50000 }),
+    buildMockRow(24650, { ceOi: 200000, peOi: 10000 }),
+    buildMockRow(24750, { ceOi: 180000, peOi: 10000 }),
+  ];
+
+  // 1. Weak doji / rejection wick (body 1 pt vs range 25 pts < 0.5)
+  const doji = bullish1mCrossReturn();
+  doji[doji.length - 1] = {
+    ...doji[doji.length - 1],
+    open: 24537,
+    close: 24538,
+    high: 24560,
+    low: 24535,
+  };
+  const dojiEntry = evaluateEntry1m(doji, 1, { now: NOW });
+  assert.equal(dojiEntry.triggered, false);
+  assert.equal(dojiEntry.stage, "WAITING_MOMENTUM");
+
+  // 2. Stop-loss too tight (< 0.05% of spot ~12 pts)
+  const tightRows = [
+    buildMockRow(24400, { ceOi: 10000, peOi: 90000 }),
+    buildMockRow(24500, { ceOi: 10000, peOi: 120000 }),
+    buildMockRow(24550, { ceOi: 10000, peOi: 50000 }),
+    buildMockRow(24650, { ceOi: 200000, peOi: 10000 }),
+  ];
+  const tightSig = generateSignal(tightRows, 24550, 1.1, 24508, {
+    now: NOW,
+    marketOpen: true,
+    candles15m: bullish15mCandles(),
+    candles1m: bullish1mCrossReturn(),
+  });
+  assert.equal(tightSig.rawSignal, "NO TRADE");
+  assert.match(tightSig.reason, /too tight/i);
+
+  // 3. Stop-loss too wide (> 0.20% of spot ~49 pts)
+  const wideSig = generateSignal(rows, 24550, 1.1, 24560, {
+    now: NOW,
+    marketOpen: true,
+    candles15m: bullish15mCandles(),
+    candles1m: bullish1mCrossReturn(),
+  });
+  assert.equal(wideSig.rawSignal, "NO TRADE");
+  assert.match(wideSig.reason, /too wide/i);
+
+  // 4. Stale option-chain quote timestamp (> 2 minutes old)
+  const staleQuoteSig = generateSignal(rows, 24550, 1.1, 24538, {
+    now: NOW,
+    marketOpen: true,
+    timestamp: NOW - 5 * 60_000,
+    candles15m: bullish15mCandles(),
+    candles1m: bullish1mCrossReturn(),
+  });
+  assert.equal(staleQuoteSig.rawSignal, "NO TRADE");
+  assert.match(staleQuoteSig.reason, /quote is stale/i);
+
+  // 5. Stale 1m trigger candle (> 3 minutes old)
+  const staleCandleSig = generateSignal(rows, 24550, 1.1, 24538, {
+    now: NOW,
+    marketOpen: true,
+    timestamp: NOW - 10_000,
+    candles15m: bullish15mCandles(),
+    candles1m: bullish1mCrossReturn(NOW - 5 * 60_000),
+  });
+  assert.equal(staleCandleSig.rawSignal, "NO TRADE");
+  assert.match(staleCandleSig.reason, /trigger candle is stale/i);
+});
+
 test("EMA 9/15 Strategy: Neutral / empty data handled gracefully", () => {
   const emptySig = generateSignal([], 0, 0, 0);
   assert.equal(emptySig.rawSignal, "NO TRADE");
