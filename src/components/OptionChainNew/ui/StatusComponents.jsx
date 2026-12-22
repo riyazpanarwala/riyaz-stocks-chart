@@ -74,12 +74,24 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
           <span style={{ color: C.muted }}>
             1m EMA9/15: <b style={{ color: C.text }}>{sig.emaStrategy.entry1m.ema9 ?? "—"}/{sig.emaStrategy.entry1m.ema15 ?? "—"}</b>
           </span>
-          {sig.emaStrategy.entry1m.pullbackSwing != null && (
+          {sig.tradePlan ? (
+            <span style={{ color: C.green }}>
+              SL: <b>{sig.tradePlan.invalidationSpot}</b> · T1: <b>{sig.tradePlan.targetSpot}</b> · R:R <b>1:{sig.tradePlan.riskRewardRatio}</b>
+              {" · "}Δ <b>{sig.tradePlan.delta}</b>
+              {" · "}Fees <b>₹{sig.tradePlan.roundTripCost}</b>
+              {sig.tradePlan.maxHoldTheta != null && (
+                <> · 40m θ <b style={{ color: C.yellow }}>-₹{sig.tradePlan.maxHoldTheta}</b></>
+              )}
+            </span>
+          ) : sig.emaStrategy.entry1m.pullbackSwing != null && (
             <span style={{ color: C.yellow }}>
-              SL Swing: <b>{sig.emaStrategy.entry1m.pullbackSwing}</b> (1:2 R:R)
+              SL Swing: <b>{sig.emaStrategy.entry1m.pullbackSwing}</b> (min 1:2 net R:R)
             </span>
           )}
-          <span style={{ color: C.muted, marginLeft: "auto" }}>
+          <span
+            title={sig.emaStrategy.checklist.map((c) => `${c.passed ? "✓" : "✕"} ${c.label}`).join("\n")}
+            style={{ color: C.muted, marginLeft: "auto", cursor: "help" }}
+          >
             Checklist: <b style={{ color: sig.emaStrategy.checklist.every((c) => c.passed) ? C.green : C.text }}>
               {sig.emaStrategy.checklist.filter((c) => c.passed).length}/{sig.emaStrategy.checklist.length}
             </b>
@@ -124,8 +136,8 @@ const ZonePill = React.memo(function ZonePill({ strike, primary, type }) {
 
 export const ZoneBadges = React.memo(function ZoneBadges({ sig }) {
   const pcrColor = parseFloat(sig.pcr) > 1.2 ? C.green : parseFloat(sig.pcr) < 0.8 ? C.red : C.yellow;
-  const oiColor  = sig.oiChangeBias === "Put writing / Bullish support"  ? C.green
-                 : sig.oiChangeBias === "Call writing / Bearish resistance" ? C.red
+  const oiColor  = sig.oiChangeBias === "Inferred bullish positioning" || sig.oiChangeBias === "Put writing / Bullish support" ? C.green
+                 : sig.oiChangeBias === "Inferred bearish positioning" || sig.oiChangeBias === "Call writing / Bearish resistance" ? C.red
                  : C.yellow;
 
   return (

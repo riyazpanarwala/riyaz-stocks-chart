@@ -132,7 +132,16 @@ export function PositionPanel({ sig, exitSignal = sig, storageKey, rows, spot, t
         </div>
       ) : pendingFill ? (
         <div style={{ marginTop: 8, background: C.surface2, padding: "8px 10px", borderRadius: 6 }}>
-          <span>Pending broker fill: <b>{pendingFill.contract.strike} {pendingFill.contract.side}</b> · Estimated R:R 1:{pendingFill.tradePlan.riskRewardRatio} · </span>
+          <span>
+            Pending broker fill: <b>{pendingFill.contract.strike} {pendingFill.contract.side}</b>
+            {" · "}Net R:R <b>1:{pendingFill.tradePlan.riskRewardRatio}</b>
+            {" · "}Δ <b>{pendingFill.tradePlan.delta}</b>
+            {" · "}Est. Fees <b>₹{pendingFill.tradePlan.roundTripCost}</b>
+            {pendingFill.tradePlan.maxHoldTheta != null && (
+              <> · 40m θ <b style={{ color: C.yellow }}>-₹{pendingFill.tradePlan.maxHoldTheta}</b></>
+            )}
+            {" · "}
+          </span>
           <input
             aria-label="Actual option fill price"
             type="number" min="0.01" step="0.01"
@@ -168,7 +177,7 @@ export function PositionPanel({ sig, exitSignal = sig, storageKey, rows, spot, t
       {message && <div style={{ marginTop: 6, color: C.blue, fontSize: 11 }}>{message}</div>}
 
       <div style={{ color: C.muted, marginTop: 6, fontSize: 10 }}>
-        Preview risk/reward excludes fees. Recorded-fill risk/reward uses the fees you enter. Premium levels use an approximate delta; underlying invalidation also triggers an exit. Exit at the first target, stop, confirmed reversal, or 15:20 IST. Recorded fills are saved in this browser tab’s session.
+        Preview risk/reward includes estimated round-trip fees (1% of ask, min ₹2/unit) and Black-Scholes delta. Recorded-fill risk/reward uses the fees you enter. Underlying invalidation also triggers an exit. Exit at the first target, stop, confirmed reversal, 40-min hold limit, or 15:20 IST. Recorded fills are saved in this browser tab’s session.
       </div>
     </div>
   );
