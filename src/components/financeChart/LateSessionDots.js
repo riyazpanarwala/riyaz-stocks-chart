@@ -8,14 +8,12 @@ export default function LateSessionDots({ moves }) {
     const date = new Date(value);
     return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : '';
   };
-  const draw = ({ xAccessor, xScale, chartConfig, chartConfigs, chartId, plotData, fullData }) => {
+  const draw = ({ xAccessor, xScale, chartConfig, chartConfigs, chartId, plotData }) => {
     chartConfig = chartConfig || chartConfigs?.find((config) => config.id === chartId);
-    if (!chartConfig || !plotData || !fullData?.length) return null;
-    const latestDate = dateKey(fullData.at(-1)?.date);
+    if (!chartConfig || !plotData || !moves) return null;
     const { yScale, height } = chartConfig;
     return <g>{plotData.map((bar) => {
       const date = dateKey(bar.date);
-      if (date !== latestDate) return null;
       const move = moves[date];
       if (!move || (!move.green && !move.red)) return null;
       const x = xScale(xAccessor(bar));
