@@ -218,6 +218,36 @@ test("EMA 9/15 Strategy: Flat/tangled 15m EMAs and price between EMAs produce NO
   assert.equal(betweenTrend.direction, 0);
 });
 
+test("EMA 9/15 Strategy: Tangled EMAs and unaligned counter-trend spikes produce NO TRADE", () => {
+  // EMAs slowly drifting upward together but barely separated (< 0.08%) -> SIDEWAYS
+  const tangledCloses = Array.from({ length: 24 }, (_, i) => 24500 + i * 2);
+  const tangledTrend = evaluateTrend15m(makeCandles(tangledCloses, 15, NOW), { now: NOW });
+  assert.equal(tangledTrend.trend, "SIDEWAYS");
+  assert.equal(tangledTrend.emaFlat, true);
+  assert.equal(tangledTrend.direction, 0);
+
+  // Downtrend followed by a sharp spike closing above both EMAs while EMA 9 is still < EMA 15
+  const down = Array.from({ length: 22 }, (_, i) => 24700 - i * 12);
+  const spikeCandles = makeCandles([...down, 24580, 24610], 15, NOW);
+  const spikeTrend = evaluateTrend15m(spikeCandles, { now: NOW });
+  assert.equal(spikeTrend.emaAligned, false);
+
+  const rows = [
+    buildMockRow(24400, { ceOi: 10000, peOi: 90000 }),
+    buildMockRow(24500, { ceOi: 10000, peOi: 120000 }),
+    buildMockRow(24550, { ceOi: 10000, peOi: 50000 }),
+    buildMockRow(24650, { ceOi: 200000, peOi: 10000 }),
+    buildMockRow(24750, { ceOi: 180000, peOi: 10000 }),
+  ];
+  const sig = generateSignal(rows, 24550, 1.1, 24538, {
+    now: NOW,
+    marketOpen: true,
+    candles15m: spikeCandles,
+    candles1m: bullish1mCrossReturn(),
+  });
+  assert.equal(sig.rawSignal, "NO TRADE");
+});
+
 test("EMA 9/15 Strategy: 1m pullback in progress or missing momentum does NOT trigger", () => {
   const rows = defaultRows();
   // Currently above both EMAs in a bearish trend -> IN_PULLBACK

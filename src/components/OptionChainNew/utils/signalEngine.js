@@ -27,8 +27,8 @@ export const EMA_FAST_PERIOD = 9;
 export const EMA_SLOW_PERIOD = 15;
 export const EMA_TREND_INTERVAL_MINUTES = 15;
 export const EMA_ENTRY_INTERVAL_MINUTES = 1;
-const DEFAULT_FLAT_SEPARATION_PCT = 0.0005; // 0.05% minimum EMA separation when flat
-const DEFAULT_FLAT_SLOPE_PCT = 0.0003; // 0.03% over slopeLookback bars
+const DEFAULT_FLAT_SEPARATION_PCT = 0.0008; // 0.08% minimum EMA separation (~19 pts on NIFTY @ 24k)
+const DEFAULT_FLAT_SLOPE_PCT = 0.0005; // 0.05% over slopeLookback bars (~12 pts over 45m)
 const DEFAULT_SLOPE_LOOKBACK = 3;
 const DEFAULT_PULLBACK_LOOKBACK = 30;
 const MIN_RISK_REWARD = 2;
@@ -137,7 +137,9 @@ export function evaluateTrend15m(candles15m = [], options = {}) {
   const slope9Pct = hasPrev ? Math.abs(e9 - prevE9) / c.close : Infinity;
   const slope15Pct = hasPrev ? Math.abs(e15 - prevE15) / c.close : Infinity;
 
-  const emaFlat = separationPct < flatSeparationPct && slope9Pct < flatSlopePct && slope15Pct < flatSlopePct;
+  const emaFlat =
+    separationPct < flatSeparationPct ||
+    (slope9Pct < flatSlopePct && slope15Pct < flatSlopePct);
   const betweenEmas = c.close >= minEma && c.close <= maxEma;
 
   if (emaFlat) {
@@ -535,6 +537,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     marketReady &&
     trend15m.direction !== 0 &&
     !trend15m.emaFlat &&
+    trend15m.emaAligned &&
     entry1m.triggered &&
     quote.valid &&
     plan?.riskRewardRatio >= MIN_RISK_REWARD
@@ -564,6 +567,8 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   if (!marketReady) {
     reason = "Waiting for active market session and valid expiry.";
   } else if (trend15m.direction === 0) {
+    reason = trend15m.reason;
+  } else if (!trend15m.emaAligned) {
     reason = trend15m.reason;
   } else if (!entry1m.triggered) {
     reason = entry1m.reason;
