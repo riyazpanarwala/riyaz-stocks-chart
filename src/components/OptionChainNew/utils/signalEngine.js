@@ -37,6 +37,30 @@ const MIN_BODY_RATIO = 0.5;
 const MIN_RISK_PCT = 0.0005; // 0.05% of spot (~12 pts on NIFTY @ 24k)
 const MAX_RISK_PCT = 0.002;  // 0.20% of spot (~48 pts on NIFTY @ 24k)
 const MAX_CANDLE_AGE_MS = 3 * 60_000; // 3 minutes max lag on latest 1m trigger candle
+const MIN_ROUND_TRIP_COST = 2; // ₹/unit floor for brokerage, STT, GST, fees & slippage
+const ROUND_TRIP_COST_PCT = 0.01; // 1% of option ask price
+
+function isExpiryAfternoon(expiry, now = Date.now(), isCommodity = false) {
+  if (!expiry) return false;
+  const closeTime = isCommodity ? "23:30:00" : "15:30:00";
+  const expiryTs = marketTimestamp(`${expiry} ${closeTime}`);
+  if (!Number.isFinite(expiryTs) || !Number.isFinite(now)) return false;
+  const dayFmt = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  if (dayFmt.format(expiryTs) !== dayFmt.format(now)) return false;
+  const timeFmt = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+  const cutoff = isCommodity ? "22:00" : "14:00";
+  return timeFmt.format(now) >= cutoff;
+}
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -498,6 +522,9 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   const isCommodity = Boolean(context.isCommodity);
   const minVolume = isCommodity ? 50 : 1000;
   const quoteFresh = context.timestamp == null || isFresh(context.timestamp, now);
+  const expiryAfternoonBlocked =
+    isExpiryAfternoon(atmRow?.CE?.expiryDate, now, isCommodity) ||
+    isExpiryAfternoon(atmRow?.PE?.expiryDate, now, isCommodity);
   const triggerCandleCloseTs = entry1m.triggerCandleTs != null
     ? marketTimestamp(entry1m.triggerCandleTs) + EMA_ENTRY_INTERVAL_MINUTES * 60_000
     : NaN;
@@ -512,6 +539,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     Number.isFinite(spot) &&
     spot > 0 &&
     quoteFresh &&
+    !expiryAfternoonBlocked &&
     expiryIsActive(atmRow?.CE?.expiryDate, now, isCommodity) &&
     expiryIsActive(atmRow?.PE?.expiryDate, now, isCommodity);
 
@@ -543,6 +571,9 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
       const target2Spot = walls[1] != null
         ? walls[1] - dir * buffer
         : spot + dir * riskPoints * (MIN_RISK_REWARD + 1);
+      const estRoundTripCost = Number.isFinite(quote.ask) && quote.ask > 0
+        ? Math.max(MIN_ROUND_TRIP_COST, round(quote.ask * ROUND_TRIP_COST_PCT))
+        : 0;
       const candidatePlan = buildPositionPlan({
         side: candidateSide,
         entryPrice: quote.ask,
@@ -550,6 +581,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
         invalidationSpot: entry1m.pullbackSwing,
         targetSpot: target1Spot,
         target2Spot,
+        roundTripCost: estRoundTripCost,
       });
       if (candidatePlan && candidatePlan.riskRewardRatio >= MIN_RISK_REWARD) {
         plan = candidatePlan;
@@ -595,7 +627,9 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   if (!marketReady) {
     reason = !quoteFresh
       ? "Option chain quote is stale — waiting for a fresh snapshot."
-      : "Waiting for active market session and valid expiry.";
+      : expiryAfternoonBlocked
+        ? "Expiry-day afternoon cutoff reached — avoiding 0DTE theta decay."
+        : "Waiting for active market session and valid expiry.";
   } else if (trend15m.direction === 0) {
     reason = trend15m.reason;
   } else if (!trend15m.emaAligned) {

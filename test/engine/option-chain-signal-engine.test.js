@@ -131,16 +131,17 @@ test("EMA 9/15 Strategy: 15m bullish + 1m cross-and-return triggers BUY CALL wit
   assert.equal(sig.tradePlan.invalidationSpot, 24500);
   // Real wall target (24650) minus 5% median pitch buffer (100 * 0.05 = 5)
   assert.equal(sig.tradePlan.targetSpot, 24645);
+  assert.ok(sig.tradePlan.roundTripCost >= 2);
   assert.ok(sig.tradePlan.riskRewardRatio >= 2);
   assert.equal(sig.emaStrategy.checklist.every((c) => c.passed), true);
 });
 
 test("EMA 9/15 Strategy: 15m bearish + 1m cross-and-return triggers BUY PUT with swing high SL and real OI target R:R >= 2", () => {
-  // Place opposing PE OI wall far enough below spot (24450) for >= 1:2 R:R
+  // Place opposing PE OI wall far enough below spot (24400) for >= 1:2 net-of-cost R:R
   const rows = [
-    buildMockRow(24250, { ceOi: 10000, peOi: 150000 }),
-    buildMockRow(24350, { ceOi: 10000, peOi: 180000 }),
-    buildMockRow(24450, { ceOi: 10000, peOi: 200000 }),
+    buildMockRow(24200, { ceOi: 10000, peOi: 150000 }),
+    buildMockRow(24300, { ceOi: 10000, peOi: 180000 }),
+    buildMockRow(24400, { ceOi: 10000, peOi: 200000 }),
     buildMockRow(24500, { ceOi: 50000, peOi: 10000 }),
     buildMockRow(24550, { ceOi: 80000, peOi: 10000 }),
     buildMockRow(24600, { ceOi: 120000, peOi: 10000 }),
@@ -159,8 +160,9 @@ test("EMA 9/15 Strategy: 15m bearish + 1m cross-and-return triggers BUY PUT with
   assert.equal(sig.emaStrategy.entry1m.stage, "TRIGGERED");
   assert.equal(sig.emaStrategy.entry1m.pullbackSwing, 24582);
   assert.equal(sig.tradePlan.invalidationSpot, 24582);
-  // Real wall target (24450) plus 5% pitch buffer (50 * 0.05 = 2.5)
-  assert.equal(sig.tradePlan.targetSpot, 24452.5);
+  // Real wall target (24400) plus 5% median pitch buffer (100 * 0.05 = 5)
+  assert.equal(sig.tradePlan.targetSpot, 24405);
+  assert.ok(sig.tradePlan.roundTripCost >= 2);
   assert.ok(sig.tradePlan.riskRewardRatio >= 2);
 });
 
@@ -355,6 +357,45 @@ test("EMA 9/15 Strategy: Rejects weak doji body, out-of-range SL, and stale quot
   });
   assert.equal(staleCandleSig.rawSignal, "NO TRADE");
   assert.match(staleCandleSig.reason, /trigger candle is stale/i);
+});
+
+test("EMA 9/15 Strategy: Rejects borderline gross R:R after costs and blocks 0DTE afternoon entries", () => {
+  // Borderline PUT trade: gross R:R is ~2.24, net of ₹2 round-trip cost drops to ~1.94 (< 2.0)
+  const borderlinePutRows = [
+    buildMockRow(24250, { ceOi: 10000, peOi: 150000 }),
+    buildMockRow(24350, { ceOi: 10000, peOi: 180000 }),
+    buildMockRow(24450, { ceOi: 10000, peOi: 200000 }),
+    buildMockRow(24500, { ceOi: 50000, peOi: 10000 }),
+    buildMockRow(24550, { ceOi: 80000, peOi: 10000 }),
+    buildMockRow(24600, { ceOi: 120000, peOi: 10000 }),
+  ];
+  const costRejected = generateSignal(borderlinePutRows, 24550, 0.9, 24542, {
+    now: NOW,
+    marketOpen: true,
+    candles15m: bearish15mCandles(),
+    candles1m: bearish1mCrossReturn(),
+  });
+  assert.equal(costRejected.rawSignal, "NO TRADE");
+  assert.equal(costRejected.tradePlan, null);
+
+  // Expiry-day afternoon: 13-Oct-2026 at 14:15 IST (08:45 UTC)
+  const expiryAfternoonNow = Date.parse("2026-10-13T08:45:00Z");
+  const rows = [
+    buildMockRow(24400, { ceOi: 10000, peOi: 90000 }),
+    buildMockRow(24500, { ceOi: 10000, peOi: 120000 }),
+    buildMockRow(24550, { ceOi: 10000, peOi: 50000 }),
+    buildMockRow(24650, { ceOi: 200000, peOi: 10000 }),
+    buildMockRow(24750, { ceOi: 180000, peOi: 10000 }),
+  ];
+  const zeroDteSig = generateSignal(rows, 24550, 1.1, 24538, {
+    now: expiryAfternoonNow,
+    marketOpen: true,
+    timestamp: expiryAfternoonNow - 5_000,
+    candles15m: bullish15mCandles(expiryAfternoonNow),
+    candles1m: bullish1mCrossReturn(expiryAfternoonNow),
+  });
+  assert.equal(zeroDteSig.rawSignal, "NO TRADE");
+  assert.match(zeroDteSig.reason, /0DTE/i);
 });
 
 test("EMA 9/15 Strategy: Neutral / empty data handled gracefully", () => {
