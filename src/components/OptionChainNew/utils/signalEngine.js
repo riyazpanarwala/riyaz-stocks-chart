@@ -496,17 +496,25 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   const candidateSide = trend15m.direction === 1 ? "CE" : trend15m.direction === -1 ? "PE" : null;
   const quote = candidateSide ? liquidQuote(atmRow?.[candidateSide], minVolume) : { valid: false, bid: NaN, ask: NaN, spreadPct: Infinity };
 
-  // Build SL & 1:2 minimum R:R target plan from pullback swing
+  // Build SL & real structure-based target plan from pullback swing + opposing OI walls
   let plan = null;
+  let blockedByWall = null;
   if (candidateSide && entry1m.triggered && Number.isFinite(entry1m.pullbackSwing)) {
-    const riskPoints = candidateSide === "CE"
-      ? spot - entry1m.pullbackSwing
-      : entry1m.pullbackSwing - spot;
+    const dir = candidateSide === "CE" ? 1 : -1;
+    const riskPoints = dir * (spot - entry1m.pullbackSwing);
     if (riskPoints > 0) {
-      const dir = candidateSide === "CE" ? 1 : -1;
-      const target1Spot = spot + dir * riskPoints * MIN_RISK_REWARD;
-      const target2Spot = spot + dir * riskPoints * (MIN_RISK_REWARD + 1);
-      plan = buildPositionPlan({
+      // topResistance / topSupport are sorted by OI desc; re-sort by distance from spot
+      const walls = (candidateSide === "CE" ? resistance : support)
+        .filter((lvl) => Number.isFinite(lvl) && dir * (lvl - spot) > 0)
+        .sort((a, b) => dir * (a - b));
+      const buffer = Number.isFinite(pitch) && pitch > 0 ? pitch * 0.05 : 0;
+      const target1Spot = walls[0] != null
+        ? walls[0] - dir * buffer
+        : spot + dir * riskPoints * MIN_RISK_REWARD;
+      const target2Spot = walls[1] != null
+        ? walls[1] - dir * buffer
+        : spot + dir * riskPoints * (MIN_RISK_REWARD + 1);
+      const candidatePlan = buildPositionPlan({
         side: candidateSide,
         entryPrice: quote.ask,
         spot,
@@ -514,6 +522,11 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
         targetSpot: target1Spot,
         target2Spot,
       });
+      if (candidatePlan && candidatePlan.riskRewardRatio >= MIN_RISK_REWARD) {
+        plan = candidatePlan;
+      } else if (walls[0] != null) {
+        blockedByWall = walls[0];
+      }
     }
   }
 
@@ -524,7 +537,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     !trend15m.emaFlat &&
     entry1m.triggered &&
     quote.valid &&
-    plan?.eligible
+    plan?.riskRewardRatio >= MIN_RISK_REWARD
   ) {
     rawSignal = trend15m.direction === 1 ? "BUY CALL" : "BUY PUT";
   }
@@ -556,8 +569,10 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     reason = entry1m.reason;
   } else if (!quote.valid) {
     reason = `${candidateSide} option quote is illiquid or bid-ask spread exceeds 3%.`;
-  } else if (!plan?.eligible) {
-    reason = "No valid stop-loss or 1:2 risk-to-reward from recent pullback swing.";
+  } else if (!plan) {
+    reason = blockedByWall != null
+      ? `Opposing OI wall at ${blockedByWall} leaves less than 1:${MIN_RISK_REWARD} risk-to-reward.`
+      : `No valid stop-loss or 1:${MIN_RISK_REWARD} risk-to-reward from recent pullback swing.`;
   } else {
     reason =
       rawSignal === "BUY CALL"
