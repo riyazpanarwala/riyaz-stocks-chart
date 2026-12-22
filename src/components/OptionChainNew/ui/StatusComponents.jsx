@@ -49,6 +49,43 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
       </div>
 
       <div style={{ width: "100%", fontSize: 11, color: C.muted }}>{sig.reason}</div>
+      {sig.emaStrategy && (
+        <div style={{
+          width: "100%", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center",
+          fontSize: 10, padding: "6px 8px", borderRadius: 6,
+          background: "rgba(0,0,0,0.22)", border: `1px solid ${C.border}`,
+        }}>
+          <span style={{
+            fontWeight: 700,
+            color: sig.emaStrategy.trend15m.trend === "BULLISH" ? C.green
+              : sig.emaStrategy.trend15m.trend === "BEARISH" ? C.red
+              : C.yellow,
+          }}>
+            15m: {sig.emaStrategy.trend15m.trend}
+          </span>
+          <span style={{ color: C.muted }}>
+            EMA9: <b style={{ color: C.text }}>{sig.emaStrategy.trend15m.ema9 ?? "—"}</b>
+            {" · "}
+            EMA15: <b style={{ color: C.text }}>{sig.emaStrategy.trend15m.ema15 ?? "—"}</b>
+          </span>
+          <span style={{ color: C.muted }}>
+            1m Stage: <b style={{ color: sig.emaStrategy.entry1m.triggered ? C.green : C.blue }}>{sig.emaStrategy.entry1m.stage}</b>
+          </span>
+          <span style={{ color: C.muted }}>
+            1m EMA9/15: <b style={{ color: C.text }}>{sig.emaStrategy.entry1m.ema9 ?? "—"}/{sig.emaStrategy.entry1m.ema15 ?? "—"}</b>
+          </span>
+          {sig.emaStrategy.entry1m.pullbackSwing != null && (
+            <span style={{ color: C.yellow }}>
+              SL Swing: <b>{sig.emaStrategy.entry1m.pullbackSwing}</b> (1:2 R:R)
+            </span>
+          )}
+          <span style={{ color: C.muted, marginLeft: "auto" }}>
+            Checklist: <b style={{ color: sig.emaStrategy.checklist.every((c) => c.passed) ? C.green : C.text }}>
+              {sig.emaStrategy.checklist.filter((c) => c.passed).length}/{sig.emaStrategy.checklist.length}
+            </b>
+          </span>
+        </div>
+      )}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
         {[
           { l: "Current Price",     v: spot?.toFixed(1),            c: C.text   },

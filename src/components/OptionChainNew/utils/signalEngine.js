@@ -1,15 +1,37 @@
 // ═══════════════════════════════════════════════════════════════
 // SIGNAL GENERATION ENGINE  (pure functions)
-// Derives the top-level directional signal from option-chain data.
+// Strategy: EMA 9 & EMA 15 – Trend-Based PUT/CE Option Buying
+//   - 15-minute chart: Main trend identification (below both EMAs = PUT only,
+//                      above both EMAs = CALL only).
+//   - 1-minute chart:  Cross-and-return entry pattern on completed candles.
+//   - Execution rules: Option liquidity, bid-ask spread, active expiry,
+//                      pullback swing SL, and 1:2 minimum risk-to-reward.
 // ═══════════════════════════════════════════════════════════════
-import { aggregateActivity, crossedLevel, legActivity, matchedSnapshots, nearestLevels, wallState } from "./analysis.js";
+import { ema } from "../../../engine/indicators/ema.js";
+import { aggregateActivity, nearestLevels, wallState } from "./analysis.js";
 import { pcrLabel } from "./formatters.js";
 import { topResistance, topSupport, strikePitch } from "./parsers.js";
-import { beforeEntryCutoff, buildPositionPlan, confirmedDirection, expiryIsActive, liquidQuote } from "./tradeRules.js";
+import {
+  beforeEntryCutoff,
+  buildPositionPlan,
+  expiryIsActive,
+  liquidQuote,
+  marketTimestamp,
+} from "./tradeRules.js";
 
 /**
  * @typedef {import("./parsers.js").OptionRow} OptionRow
  */
+
+export const EMA_FAST_PERIOD = 9;
+export const EMA_SLOW_PERIOD = 15;
+export const EMA_TREND_INTERVAL_MINUTES = 15;
+export const EMA_ENTRY_INTERVAL_MINUTES = 1;
+const DEFAULT_FLAT_SEPARATION_PCT = 0.0005; // 0.05% minimum EMA separation when flat
+const DEFAULT_FLAT_SLOPE_PCT = 0.0003; // 0.03% over slopeLookback bars
+const DEFAULT_SLOPE_LOOKBACK = 3;
+const DEFAULT_PULLBACK_LOOKBACK = 30;
+const MIN_RISK_REWARD = 2;
 
 // ─── Helpers ──────────────────────────────────────────────────
 
@@ -23,26 +45,401 @@ export function sigMeta(rawSignal) {
   return MAP[rawSignal] ?? MAP["NO TRADE"];
 }
 
+function round(val, digits = 2) {
+  if (!Number.isFinite(val)) return null;
+  const factor = 10 ** digits;
+  return Math.round(val * factor) / factor;
+}
+
+/**
+ * Return chronologically sorted completed candles whose close time <= now.
+ */
+export function getCompletedCandles(candles = [], intervalMinutes = 1, now = Date.now()) {
+  const intervalMs = Math.max(1, Number(intervalMinutes) || 1) * 60_000;
+  return (candles ?? [])
+    .filter((c) => {
+      if (!c) return false;
+      const ts = marketTimestamp(c.date ?? c.timestamp);
+      if (!Number.isFinite(ts)) return false;
+      if (Number.isFinite(now) && ts + intervalMs > now) return false;
+      return [c.open, c.high, c.low, c.close].map(Number).every(Number.isFinite);
+    })
+    .map((c) => ({
+      date: c.date ?? c.timestamp,
+      ts: marketTimestamp(c.date ?? c.timestamp),
+      open: Number(c.open),
+      high: Number(c.high),
+      low: Number(c.low),
+      close: Number(c.close),
+      volume: Number(c.volume || 0),
+    }))
+    .sort((a, b) => a.ts - b.ts);
+}
+
+/**
+ * Identify the main trend from completed 15-minute candles using EMA 9 & EMA 15.
+ */
+export function evaluateTrend15m(candles15m = [], options = {}) {
+  const now = options.now ?? Date.now();
+  const fastPeriod = options.fastPeriod ?? EMA_FAST_PERIOD;
+  const slowPeriod = options.slowPeriod ?? EMA_SLOW_PERIOD;
+  const flatSeparationPct = options.flatSeparationPct ?? DEFAULT_FLAT_SEPARATION_PCT;
+  const flatSlopePct = options.flatSlopePct ?? DEFAULT_FLAT_SLOPE_PCT;
+  const slopeLookback = options.slopeLookback ?? DEFAULT_SLOPE_LOOKBACK;
+
+  const completed = getCompletedCandles(candles15m, EMA_TREND_INTERVAL_MINUTES, now);
+  if (completed.length < slowPeriod) {
+    return {
+      trend: "UNKNOWN",
+      direction: 0,
+      ready: false,
+      ema9: null,
+      ema15: null,
+      close: completed.length ? completed[completed.length - 1].close : null,
+      emaAligned: false,
+      emaFlat: false,
+      candleCount: completed.length,
+      reason: `Need at least ${slowPeriod} completed 15m candles (have ${completed.length}).`,
+    };
+  }
+
+  const closes = completed.map((c) => c.close);
+  const ema9Series = ema(closes, fastPeriod);
+  const ema15Series = ema(closes, slowPeriod);
+  const i = completed.length - 1;
+  const c = completed[i];
+  const e9 = ema9Series[i];
+  const e15 = ema15Series[i];
+
+  if (!Number.isFinite(e9) || !Number.isFinite(e15) || c.close <= 0) {
+    return {
+      trend: "UNKNOWN",
+      direction: 0,
+      ready: false,
+      ema9: null,
+      ema15: null,
+      close: c.close,
+      emaAligned: false,
+      emaFlat: false,
+      candleCount: completed.length,
+      reason: "Insufficient 15m candle data to compute EMA 9 and EMA 15.",
+    };
+  }
+
+  const minEma = Math.min(e9, e15);
+  const maxEma = Math.max(e9, e15);
+  const separationPct = Math.abs(e9 - e15) / c.close;
+
+  const prevIdx = Math.max(0, i - slopeLookback);
+  const prevE9 = ema9Series[prevIdx];
+  const prevE15 = ema15Series[prevIdx];
+  const hasPrev = Number.isFinite(prevE9) && Number.isFinite(prevE15);
+  const slope9Pct = hasPrev ? Math.abs(e9 - prevE9) / c.close : Infinity;
+  const slope15Pct = hasPrev ? Math.abs(e15 - prevE15) / c.close : Infinity;
+
+  const emaFlat = separationPct < flatSeparationPct && slope9Pct < flatSlopePct && slope15Pct < flatSlopePct;
+  const betweenEmas = c.close >= minEma && c.close <= maxEma;
+
+  if (emaFlat) {
+    return {
+      trend: "SIDEWAYS",
+      direction: 0,
+      ready: true,
+      ema9: round(e9),
+      ema15: round(e15),
+      close: round(c.close),
+      emaAligned: false,
+      emaFlat: true,
+      separationPct: round(separationPct * 100, 3),
+      candleCount: completed.length,
+      reason: "15m EMA 9 and EMA 15 are flat/tangled (sideways market — no trade).",
+    };
+  }
+
+  if (betweenEmas) {
+    return {
+      trend: "NEUTRAL",
+      direction: 0,
+      ready: true,
+      ema9: round(e9),
+      ema15: round(e15),
+      close: round(c.close),
+      emaAligned: false,
+      emaFlat: false,
+      separationPct: round(separationPct * 100, 3),
+      candleCount: completed.length,
+      reason: "15m close is between EMA 9 and EMA 15 (no clear trend).",
+    };
+  }
+
+  if (c.close < minEma) {
+    const emaAligned = e9 < e15;
+    return {
+      trend: "BEARISH",
+      direction: -1,
+      ready: true,
+      ema9: round(e9),
+      ema15: round(e15),
+      close: round(c.close),
+      emaAligned,
+      emaFlat: false,
+      separationPct: round(separationPct * 100, 3),
+      candleCount: completed.length,
+      reason: emaAligned
+        ? "15m close below both EMAs (EMA 9 < EMA 15) — PUT side only."
+        : "15m close below both EMAs — PUT side only (awaiting EMA 9 < EMA 15 alignment).",
+    };
+  }
+
+  const emaAligned = e9 > e15;
+  return {
+    trend: "BULLISH",
+    direction: 1,
+    ready: true,
+    ema9: round(e9),
+    ema15: round(e15),
+    close: round(c.close),
+    emaAligned,
+    emaFlat: false,
+    separationPct: round(separationPct * 100, 3),
+    candleCount: completed.length,
+    reason: emaAligned
+      ? "15m close above both EMAs (EMA 9 > EMA 15) — CALL side only."
+      : "15m close above both EMAs — CALL side only (awaiting EMA 9 > EMA 15 alignment).",
+  };
+}
+
+/**
+ * Evaluate the 1-minute cross-and-return entry setup aligned with the 15m trend.
+ *
+ * PUT (direction = -1):
+ *   Phase 1: Candle started below both EMA 9 & EMA 15.
+ *   Phase 2: Price moved above both EMA 9 & EMA 15 (pullback).
+ *   Phase 3: Complete 1m candle closes back below both EMA 9 & EMA 15
+ *            with bearish momentum (close < open).
+ *   Stop-loss: recent pullback swing high.
+ *
+ * CALL (direction = +1): mirror of PUT.
+ */
+export function evaluateEntry1m(candles1m = [], trendDirection = 0, options = {}) {
+  const now = options.now ?? Date.now();
+  const fastPeriod = options.fastPeriod ?? EMA_FAST_PERIOD;
+  const slowPeriod = options.slowPeriod ?? EMA_SLOW_PERIOD;
+  const pullbackLookback = options.pullbackLookback ?? DEFAULT_PULLBACK_LOOKBACK;
+
+  const completed = getCompletedCandles(candles1m, EMA_ENTRY_INTERVAL_MINUTES, now);
+  if (completed.length < slowPeriod + 2) {
+    return {
+      triggered: false,
+      stage: "INSUFFICIENT_DATA",
+      ema9: null,
+      ema15: null,
+      close: completed.length ? completed[completed.length - 1].close : null,
+      open: completed.length ? completed[completed.length - 1].open : null,
+      momentumOk: false,
+      pullbackSwing: null,
+      candleCount: completed.length,
+      reason: `Need at least ${slowPeriod + 2} completed 1m candles (have ${completed.length}).`,
+    };
+  }
+
+  const closes = completed.map((c) => c.close);
+  const ema9Series = ema(closes, fastPeriod);
+  const ema15Series = ema(closes, slowPeriod);
+  const i = completed.length - 1;
+  const curr = completed[i];
+  const prev = completed[i - 1];
+  const e9 = ema9Series[i];
+  const e15 = ema15Series[i];
+  const prevE9 = ema9Series[i - 1];
+  const prevE15 = ema15Series[i - 1];
+
+  if (![e9, e15, prevE9, prevE15].every(Number.isFinite)) {
+    return {
+      triggered: false,
+      stage: "INSUFFICIENT_DATA",
+      ema9: null,
+      ema15: null,
+      close: round(curr.close),
+      open: round(curr.open),
+      momentumOk: false,
+      pullbackSwing: null,
+      candleCount: completed.length,
+      reason: "Insufficient 1m candle data to compute EMA 9 and EMA 15.",
+    };
+  }
+
+  if (trendDirection !== 1 && trendDirection !== -1) {
+    return {
+      triggered: false,
+      stage: "WAITING_TREND",
+      ema9: round(e9),
+      ema15: round(e15),
+      close: round(curr.close),
+      open: round(curr.open),
+      momentumOk: false,
+      pullbackSwing: null,
+      candleCount: completed.length,
+      reason: "Waiting for a clear 15m trend before looking for 1m entry.",
+    };
+  }
+
+  const isAboveBoth = (idx) => {
+    const a = ema9Series[idx];
+    const b = ema15Series[idx];
+    return Number.isFinite(a) && Number.isFinite(b) && completed[idx].close > Math.max(a, b);
+  };
+  const isBelowBoth = (idx) => {
+    const a = ema9Series[idx];
+    const b = ema15Series[idx];
+    return Number.isFinite(a) && Number.isFinite(b) && completed[idx].close < Math.min(a, b);
+  };
+
+  const onTrendSide = trendDirection === 1 ? isAboveBoth : isBelowBoth;
+  const onOppositeSide = trendDirection === 1 ? isBelowBoth : isAboveBoth;
+  const momentumOk = trendDirection === 1 ? curr.close > curr.open : curr.close < curr.open;
+
+  const startIdx = Math.max(slowPeriod - 1, i - pullbackLookback);
+
+  // Check if latest completed candle is currently on the opposite side (pullback in progress)
+  if (onOppositeSide(i)) {
+    return {
+      triggered: false,
+      stage: "IN_PULLBACK",
+      ema9: round(e9),
+      ema15: round(e15),
+      close: round(curr.close),
+      open: round(curr.open),
+      momentumOk,
+      pullbackSwing: null,
+      candleCount: completed.length,
+      reason:
+        trendDirection === -1
+          ? "1m price is above both EMAs (pullback active) — wait for close back below both EMAs."
+          : "1m price is below both EMAs (pullback active) — wait for close back above both EMAs.",
+    };
+  }
+
+  // Must close back on the trend side to trigger
+  if (!onTrendSide(i)) {
+    return {
+      triggered: false,
+      stage: "WAITING_CLOSE",
+      ema9: round(e9),
+      ema15: round(e15),
+      close: round(curr.close),
+      open: round(curr.open),
+      momentumOk,
+      pullbackSwing: null,
+      candleCount: completed.length,
+      reason:
+        trendDirection === -1
+          ? "1m candle closed between EMA 9 & 15 — wait for close below both EMAs."
+          : "1m candle closed between EMA 9 & 15 — wait for close above both EMAs.",
+    };
+  }
+
+  // Avoid chasing: only trigger on the fresh return close (previous candle was not already cleanly on trend side)
+  const freshReturnClose = !onTrendSide(i - 1);
+
+  // Scan backward from i - 1 to locate the pullback phase (on opposite side)
+  // and an earlier starting phase (on trend side).
+  let pullbackIdx = -1;
+  let pullbackEndIdx = -1;
+  for (let k = i - 1; k >= startIdx; k--) {
+    if (onOppositeSide(k)) {
+      if (pullbackEndIdx === -1) pullbackEndIdx = k;
+      pullbackIdx = k;
+    } else if (pullbackIdx !== -1 && onTrendSide(k)) {
+      // Found: start (k on trend side) -> pullback (pullbackIdx..pullbackEndIdx on opposite side) -> return (i on trend side)
+      let swing = trendDirection === -1 ? completed[i].high : completed[i].low;
+      for (let s = pullbackIdx; s <= i; s++) {
+        swing =
+          trendDirection === -1
+            ? Math.max(swing, completed[s].high)
+            : Math.min(swing, completed[s].low);
+      }
+
+      if (!freshReturnClose) {
+        return {
+          triggered: false,
+          stage: "PASSED",
+          ema9: round(e9),
+          ema15: round(e15),
+          close: round(curr.close),
+          open: round(curr.open),
+          momentumOk,
+          pullbackSwing: round(swing),
+          candleCount: completed.length,
+          reason: "Return candle already passed — wait for a fresh cross-and-return setup.",
+        };
+      }
+
+      if (!momentumOk) {
+        return {
+          triggered: false,
+          stage: "WAITING_MOMENTUM",
+          ema9: round(e9),
+          ema15: round(e15),
+          close: round(curr.close),
+          open: round(curr.open),
+          momentumOk: false,
+          pullbackSwing: round(swing),
+          candleCount: completed.length,
+          reason:
+            trendDirection === -1
+              ? "1m candle closed below both EMAs, but lacks bearish momentum (close >= open)."
+              : "1m candle closed above both EMAs, but lacks bullish momentum (close <= open).",
+        };
+      }
+
+      return {
+        triggered: true,
+        stage: "TRIGGERED",
+        ema9: round(e9),
+        ema15: round(e15),
+        close: round(curr.close),
+        open: round(curr.open),
+        momentumOk: true,
+        pullbackSwing: round(swing),
+        pullbackStartTs: completed[pullbackIdx].date,
+        triggerCandleTs: curr.date,
+        candleCount: completed.length,
+        reason:
+          trendDirection === -1
+            ? "1m cross-and-return confirmed: moved above both EMAs, closed back below with bearish momentum."
+            : "1m cross-and-return confirmed: moved below both EMAs, closed back above with bullish momentum.",
+      };
+    }
+  }
+
+  return {
+    triggered: false,
+    stage: "IDLE",
+    ema9: round(e9),
+    ema15: round(e15),
+    close: round(curr.close),
+    open: round(curr.open),
+    momentumOk,
+    pullbackSwing: null,
+    candleCount: completed.length,
+    reason:
+      trendDirection === -1
+        ? "Waiting for 1m price to cross above both EMAs and return below them."
+        : "Waiting for 1m price to cross below both EMAs and return above them.",
+  };
+}
+
 // ─── Main signal function ─────────────────────────────────────
 
 /**
- * Derive a trade signal from the current option chain snapshot.
- *
- * distToRes / distToSup are clamped to finite values before being returned:
- * - When no resistance exists above spot, distToRes is null (rendered as "—").
- * - When no support exists below spot,   distToSup is null (rendered as "—").
- * This prevents "+Infinity" appearing in the UI (FIX #6).
+ * Derive a trade signal using the EMA 9 & EMA 15 Trend-Based strategy.
  *
  * @param {OptionRow[]} rows
- * @param {number}      atm    ATM strike price
- * @param {number}      pcr    Put-call ratio
- * @param {number}      spot   Underlying value
- * @returns {{
- *   signal: string, rawSignal: string, strength: number,
- *   strengthLabel: string, pcr: string, pcrBias: string,
- *   oiChangeBias: string, topSupport: number[], topResistance: number[],
- *   distToRes: number|null, distToSup: number|null
- * }}
+ * @param {number}      atm
+ * @param {number}      pcr
+ * @param {number}      spot
+ * @param {object}      context
  */
 export function generateSignal(rows, atm, pcr, spot, context = {}) {
   if (!rows || !rows.length) {
@@ -51,6 +448,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
       rawSignal: "NO TRADE",
       strength: 0,
       strengthLabel: "Weak",
+      reason: "No option chain rows available.",
       pcr: "—",
       pcrBias: "Neutral",
       oiChangeBias: "No data",
@@ -58,135 +456,140 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
       topResistance: [],
       distToRes: null,
       distToSup: null,
+      emaStrategy: null,
     };
   }
 
+  const now = context.now ?? Date.now();
   const atmRow = rows.find((r) => r.strikePrice === atm);
   const pitch = strikePitch(rows, spot);
 
   const resistance = topResistance(rows, spot);
   const support = topSupport(rows, spot);
-
   const levels = nearestLevels(rows, spot);
   const closestRes = levels.resistance;
   const closestSup = levels.support;
-
-  // FIX #6: use null when no level exists so the UI can render "—" instead of "+Infinity"
   const distToRes = closestRes != null ? closestRes - spot : null;
   const distToSup = closestSup != null ? spot - closestSup : null;
 
-  let bullScore = 0;
-  let bearScore = 0;
-
-  // ── Factor 1: Intraday Price-Action Trend from ATM Premiums (25 pts) ──────
-  // When Call premiums are expanding and Put premiums decaying, spot is trending up.
-  const previousAtm = context.prevRows?.find((r) => r.strikePrice === atm);
-  const snapshotsValid = matchedSnapshots(context);
   const activityContext = { ...context, mode: "intraday" };
   const activity = aggregateActivity(rows, atm, pitch, activityContext);
-  const intervalMinutes = Math.max(1, Number(context.intervalMinutes) || 5);
-  const atmCeChg = snapshotsValid && previousAtm?.CE?.lastPrice > 0 ? atmRow?.CE?.lastPrice - previousAtm.CE.lastPrice : 0;
-  const atmPeChg = snapshotsValid && previousAtm?.PE?.lastPrice > 0 ? atmRow?.PE?.lastPrice - previousAtm.PE.lastPrice : 0;
-  const candleBias = confirmedDirection({ candles: context.candles, now: context.now, spot, intervalMinutes });
+  const levelRow = (level) => rows.find((r) => r.strikePrice === level);
 
+  // Dual timeframe candle inputs (fallback to context.candles if explicit series not supplied)
+  const candles15m = context.candles15m ?? (context.intervalMinutes === 15 ? context.candles : []);
+  const candles1m = context.candles1m ?? (context.intervalMinutes === 1 ? context.candles : []);
 
-  const minCeMove = Math.max(0.5, (previousAtm?.CE?.lastPrice ?? 0) * 0.005);
-  const minPeMove = Math.max(0.5, (previousAtm?.PE?.lastPrice ?? 0) * 0.005);
-  let priceBias = 0;
-  if (atmCeChg >= minCeMove && atmPeChg <= -minPeMove) {
-    priceBias = 1;
-    bullScore += 25;
-  } else if (atmCeChg <= -minCeMove && atmPeChg >= minPeMove) {
-    priceBias = -1;
-    bearScore += 25;
-  }
+  const trend15m = evaluateTrend15m(candles15m, { now });
+  const entry1m = evaluateEntry1m(candles1m, trend15m.direction, { now });
 
-  // Positioning is one domain: aggregate the actual classified, normalized amounts.
-  const oiChangeBias = activity.bias;
-  if (oiChangeBias === 1) bullScore += 25;
-  if (oiChangeBias === -1) bearScore += 25;
-
-  // OI PCR is confluence only when both inferred positioning and underlying agree.
-  if (Number.isFinite(pcr) && candleBias === priceBias && priceBias === oiChangeBias) {
-    if (priceBias === 1 && pcr > 1.25) bullScore += 20;
-    if (priceBias === -1 && pcr < 0.8) bearScore += 20;
-  }
-
-  // Interval volume is participation, never evidence of trade aggressor direction.
-  const participation = activity.volumeAvailable && activity.volumeCE + activity.volumePE > 0;
-  if (participation && priceBias === candleBias) {
-    if (priceBias === 1) bullScore += 15;
-    if (priceBias === -1) bearScore += 15;
-  }
-
-  // A breakout crosses a previous barrier in completed underlying candles AND
-  // shows aligned inferred covering at that same strike.
-  const previousLevels = nearestLevels(context.prevRows, context.prevSpot ?? spot);
-  const levelRow = (level) => rows.find(r => r.strikePrice === level);
-  const breakout = crossedLevel(context.candles, previousLevels.resistance, 1, context.now, spot, intervalMinutes) &&
-    legActivity(levelRow(previousLevels.resistance), "CE", activityContext).type === "Short Covering";
-  const breakdown = crossedLevel(context.candles, previousLevels.support, -1, context.now, spot, intervalMinutes) &&
-    legActivity(levelRow(previousLevels.support), "PE", activityContext).type === "Short Covering";
-  if (breakout) bullScore += 15;
-  if (breakdown) bearScore += 15;
-  // Geometry adds confluence only in the already confirmed direction.
-  if (!breakout && !breakdown && distToSup != null && distToRes != null) {
-    if (priceBias === 1 && oiChangeBias === 1 && distToSup < distToRes * 0.6) bullScore += 15;
-    if (priceBias === -1 && oiChangeBias === -1 && distToRes < distToSup * 0.6) bearScore += 15;
-  }
-
-  // ── Signal Decision & Strength ───────────────────────────────────────────
-  bullScore = Math.min(100, Math.round(bullScore));
-  bearScore = Math.min(100, Math.round(bearScore));
-  const netBias = bullScore - bearScore;
-
-  // Disciplined rules: require strong score on the winning side, minimal conflicting evidence
-  let rawSignal = "NO TRADE";
   const isCommodity = Boolean(context.isCommodity);
   const minVolume = isCommodity ? 50 : 1000;
-  const ready = context.marketOpen === true && beforeEntryCutoff(context.now, isCommodity) && snapshotsValid && Number.isFinite(spot) && spot > 0 &&
-    expiryIsActive(atmRow?.CE?.expiryDate, context.now, isCommodity) && expiryIsActive(atmRow?.PE?.expiryDate, context.now, isCommodity);
-  if (ready && participation && oiChangeBias === 1 && candleBias === 1 && priceBias === 1 && liquidQuote(atmRow?.CE, minVolume).valid && bullScore >= 50 && bearScore <= 20 && netBias >= 30) {
-    rawSignal = "BUY CALL";
-  } else if (ready && participation && oiChangeBias === -1 && candleBias === -1 && priceBias === -1 && liquidQuote(atmRow?.PE, minVolume).valid && bearScore >= 50 && bullScore <= 20 && netBias <= -30) {
-    rawSignal = "BUY PUT";
+  const marketReady =
+    context.marketOpen === true &&
+    beforeEntryCutoff(now, isCommodity) &&
+    Number.isFinite(spot) &&
+    spot > 0 &&
+    expiryIsActive(atmRow?.CE?.expiryDate, now, isCommodity) &&
+    expiryIsActive(atmRow?.PE?.expiryDate, now, isCommodity);
+
+  const candidateSide = trend15m.direction === 1 ? "CE" : trend15m.direction === -1 ? "PE" : null;
+  const quote = candidateSide ? liquidQuote(atmRow?.[candidateSide], minVolume) : { valid: false, bid: NaN, ask: NaN, spreadPct: Infinity };
+
+  // Build SL & 1:2 minimum R:R target plan from pullback swing
+  let plan = null;
+  if (candidateSide && entry1m.triggered && Number.isFinite(entry1m.pullbackSwing)) {
+    const riskPoints = candidateSide === "CE"
+      ? spot - entry1m.pullbackSwing
+      : entry1m.pullbackSwing - spot;
+    if (riskPoints > 0) {
+      const dir = candidateSide === "CE" ? 1 : -1;
+      const target1Spot = spot + dir * riskPoints * MIN_RISK_REWARD;
+      const target2Spot = spot + dir * riskPoints * (MIN_RISK_REWARD + 1);
+      plan = buildPositionPlan({
+        side: candidateSide,
+        entryPrice: quote.ask,
+        spot,
+        invalidationSpot: entry1m.pullbackSwing,
+        targetSpot: target1Spot,
+        target2Spot,
+      });
+    }
+  }
+
+  let rawSignal = "NO TRADE";
+  if (
+    marketReady &&
+    trend15m.direction !== 0 &&
+    !trend15m.emaFlat &&
+    entry1m.triggered &&
+    quote.valid &&
+    plan?.eligible
+  ) {
+    rawSignal = trend15m.direction === 1 ? "BUY CALL" : "BUY PUT";
   }
 
   const side = rawSignal === "BUY CALL" ? "CE" : rawSignal === "BUY PUT" ? "PE" : null;
-  const reversalSignal = rawSignal;
-  const contract = side ? { strike: atm, side, expiry: atmRow?.[side]?.expiryDate, ...liquidQuote(atmRow?.[side], minVolume) } : null;
-  const target1Spot = side === "CE" ? (closestRes ?? resistance[0]) : (closestSup ?? support[0]);
-  const target2Spot = side === "CE" ? (resistance[1] ?? resistance[0] ?? target1Spot) : (support[1] ?? support[0] ?? target1Spot);
-  const plan = side ? buildPositionPlan({ side, entryPrice: contract.ask, spot,
-    invalidationSpot: side === "CE" ? closestSup : closestRes,
-    targetSpot: target1Spot,
-    target2Spot }) : null;
-  const reason = !ready ? "Waiting for fresh market snapshots during the session." :
-    !candleBias || candleBias !== priceBias ? `Waiting for two completed ${intervalMinutes}-minute candles and matching premium movement.` :
-    side && !plan?.eligible ? "Available support/resistance room does not meet 1:1.5 risk/reward." :
-    !side ? "Price, OI or executable liquidity does not confirm an entry." : "Entry confirmed; recheck the quote before recording a fill.";
-  if (side && !plan?.eligible) rawSignal = "NO TRADE";
-  const signal =
-    rawSignal === "BUY CALL"
-      ? "LIKELY UP — Consider buying a Call"
-      : rawSignal === "BUY PUT"
-        ? "LIKELY DOWN — Consider buying a Put"
-        : "WAIT — No clear direction";
+  const contract = side
+    ? { strike: atm, side, expiry: atmRow?.[side]?.expiryDate, ...quote }
+    : null;
 
-  const strength =
-    rawSignal === "BUY CALL"
-      ? bullScore
-      : rawSignal === "BUY PUT"
-        ? bearScore
-        : Math.max(0, Math.round(Math.abs(netBias)));
+  // Compute rule score (0–100)
+  let score = 0;
+  if (trend15m.direction !== 0) score += 30;
+  if (trend15m.emaAligned) score += 15;
+  if (trend15m.ready && !trend15m.emaFlat && trend15m.direction !== 0) score += 10;
+  if (entry1m.triggered) score += 25;
+  if (entry1m.triggered && entry1m.momentumOk) score += 10;
+  if (quote.valid && plan?.eligible) score += 10;
+  const strength = Math.min(100, Math.round(score));
 
   const strengthLabel =
     strength >= 75 ? "Strong" : strength >= 50 ? "Moderate" : "Weak";
 
+  let reason;
+  if (!marketReady) {
+    reason = "Waiting for active market session and valid expiry.";
+  } else if (trend15m.direction === 0) {
+    reason = trend15m.reason;
+  } else if (!entry1m.triggered) {
+    reason = entry1m.reason;
+  } else if (!quote.valid) {
+    reason = `${candidateSide} option quote is illiquid or bid-ask spread exceeds 3%.`;
+  } else if (!plan?.eligible) {
+    reason = "No valid stop-loss or 1:2 risk-to-reward from recent pullback swing.";
+  } else {
+    reason =
+      rawSignal === "BUY CALL"
+        ? `EMA 9/15 bullish trend + 1m cross-and-return confirmed. SL ${entry1m.pullbackSwing}.`
+        : `EMA 9/15 bearish trend + 1m cross-and-return confirmed. SL ${entry1m.pullbackSwing}.`;
+  }
+
+  const signal =
+    rawSignal === "BUY CALL"
+      ? "BUY CALL (CE) — 15m Bullish + 1m Return"
+      : rawSignal === "BUY PUT"
+        ? "BUY PUT (PE) — 15m Bearish + 1m Return"
+        : trend15m.direction === 1
+          ? "WAIT (CALL ONLY) — Awaiting 1m Setup"
+          : trend15m.direction === -1
+            ? "WAIT (PUT ONLY) — Awaiting 1m Setup"
+            : "WAIT — No clear 15m trend";
+
+  const checklist = [
+    { id: "trend15m", label: "15m trend clearly above/below both EMAs", passed: trend15m.direction !== 0 },
+    { id: "notFlat", label: "EMA 9 & EMA 15 not flat or tangled", passed: trend15m.ready && !trend15m.emaFlat },
+    { id: "aligned", label: "Trading direction matches 15m trend", passed: side != null ? (side === "CE" ? trend15m.direction === 1 : trend15m.direction === -1) : trend15m.direction !== 0 },
+    { id: "crossReturn", label: "1m cross-and-return setup completed", passed: entry1m.triggered },
+    { id: "momentumClose", label: "1m candle closed with momentum", passed: entry1m.triggered && entry1m.momentumOk },
+    { id: "slTarget", label: "Stop-loss & 1:2 target identified", passed: Boolean(plan?.eligible) },
+    { id: "liquidity", label: "Option quote liquid (spread ≤ 3%)", passed: quote.valid },
+  ];
+
   const oiChangeBiasLabel =
-    oiChangeBias === 1
+    activity.bias === 1
       ? "Inferred bullish positioning"
-      : oiChangeBias === -1
+      : activity.bias === -1
         ? "Inferred bearish positioning"
         : "Mixed activity";
 
@@ -196,20 +599,29 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     strength,
     strengthLabel,
     reason,
-    confirmed: reversalSignal !== "NO TRADE",
-    reversalSignal,
-    contract: rawSignal !== "NO TRADE" ? contract : null,
-    tradePlan: rawSignal !== "NO TRADE" ? plan : null,
+    confirmed: rawSignal !== "NO TRADE",
+    reversalSignal: rawSignal,
+    contract,
+    tradePlan: side ? plan : null,
     pcr: Number.isFinite(pcr) ? pcr.toFixed(2) : "—",
     pcrBias: pcrLabel(pcr),
     oiChangeBias: oiChangeBiasLabel,
     activity,
-    nearestSupport: closestSup, nearestResistance: closestRes,
+    nearestSupport: closestSup,
+    nearestResistance: closestRes,
     supportState: wallState(levelRow(closestSup), "PE", activityContext),
     resistanceState: wallState(levelRow(closestRes), "CE", activityContext),
     topSupport: support,
     topResistance: resistance,
-    distToRes, // number | null
-    distToSup, // number | null
+    distToRes,
+    distToSup,
+    emaStrategy: {
+      fastPeriod: EMA_FAST_PERIOD,
+      slowPeriod: EMA_SLOW_PERIOD,
+      trend15m,
+      entry1m,
+      checklist,
+      riskRewardRatio: plan?.riskRewardRatio ?? MIN_RISK_REWARD,
+    },
   };
 }

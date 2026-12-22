@@ -72,10 +72,11 @@ export function useSignalCandles(instrument, intervalMinutes = 5, { spot = 0, is
       }
 
       try {
+        const lookbackDays = normalizedInterval >= 15 ? 7 : 2;
         const result = await getFinanceDataAction({
           symbol: yahooSymbol,
           interval: yahooInterval,
-          fromDate: new Date(Date.now() - 86400000).toISOString().slice(0, 10),
+          fromDate: new Date(Date.now() - lookbackDays * 86400000).toISOString().slice(0, 10),
         });
         if (!cancelled) {
           setData({ symbol: instrument.symbol, intervalMinutes: normalizedInterval, loaded: true, candles: Array.isArray(result) ? result : [] });

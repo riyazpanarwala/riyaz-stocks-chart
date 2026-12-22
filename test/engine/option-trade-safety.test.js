@@ -49,16 +49,35 @@ test("Completed 5-minute candles must be fresh, consecutive and agree with spot"
   assert.equal(confirmedDirection({ ...context, now: now + 3600000, spot: 24520 }), 0);
 });
 
-test("Main entry rejects missing confirmation, unchanged snapshots, closed market and zero volume", () => {
+test("Main entry rejects missing confirmation, closed market, expired contract and zero volume", () => {
   const { rows, context } = fixture();
-  assert.equal(generateSignal(rows, 24500, 2, 24520, context).rawSignal, "BUY CALL");
-  for (const change of [{ marketOpen: false }, { timestamp: null }, { prevTimestamp: now }, { candles: [] }, { prevRows: rows }, { prevTimestamp: now - 3600000 }]) {
-    assert.equal(generateSignal(rows, 24500, 2, 24520, { ...context, ...change }).rawSignal, "NO TRADE");
+  const makeSeries = (closes, intervalMinutes, opens = null, lows = null) =>
+    closes.map((close, idx) => ({
+      date: new Date(now - (closes.length - idx) * intervalMinutes * 60_000).toISOString(),
+      open: opens?.[idx] ?? (idx > 0 ? closes[idx - 1] : close),
+      high: Math.max(close, opens?.[idx] ?? close) + 1,
+      low: lows?.[idx] ?? Math.min(close, opens?.[idx] ?? close) - 1,
+      close,
+      volume: 1000,
+    }));
+  const candles15m = makeSeries(Array.from({ length: 24 }, (_, i) => 24400 + i * 8), 15);
+  const c1m = [
+    24500, 24502, 24504, 24506, 24508, 24510, 24512, 24514, 24516, 24518,
+    24520, 24522, 24524, 24526, 24528, 24530, 24532, 24535, 24536,
+    24522, 24515, 24510, 24512, 24538,
+  ];
+  const opens = [...c1m.slice(0, -1).map((c, i) => (i === 0 ? c - 1 : c1m[i - 1])), 24514];
+  const lows = c1m.map((c, i) => (i === 21 ? 24500 : c - 2));
+  const candles1m = makeSeries(c1m, 1, opens, lows);
+  const emaContext = { ...context, candles15m, candles1m };
+  assert.equal(generateSignal(rows, 24500, 2, 24538, emaContext).rawSignal, "BUY CALL");
+  for (const change of [{ marketOpen: false }, { candles15m: [] }, { candles1m: [] }]) {
+    assert.equal(generateSignal(rows, 24500, 2, 24538, { ...emaContext, ...change }).rawSignal, "NO TRADE");
   }
   const expired = rows.map((r) => ({ ...r, CE: { ...r.CE, expiryDate: "08-Oct-2026" }, PE: { ...r.PE, expiryDate: "08-Oct-2026" } }));
-  assert.equal(generateSignal(expired, 24500, 2, 24520, context).rawSignal, "NO TRADE");
+  assert.equal(generateSignal(expired, 24500, 2, 24538, emaContext).rawSignal, "NO TRADE");
   const illiquid = rows.map((r) => ({ ...r, CE: { ...r.CE, totalTradedVolume: 0 }, PE: { ...r.PE, totalTradedVolume: 0 } }));
-  assert.equal(generateSignal(illiquid, 24500, 2, 24520, context).rawSignal, "NO TRADE");
+  assert.equal(generateSignal(illiquid, 24500, 2, 24538, emaContext).rawSignal, "NO TRADE");
 });
 
 test("Increasing PE premiums and OI are not labeled put writing", () => {

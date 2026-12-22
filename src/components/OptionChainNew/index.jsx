@@ -162,6 +162,14 @@ export default function App({ initialSymbol = null }) {
     spot: rawData?.underlyingValue,
     isWsConnected: dataSource === "shoonya" && isWsConnected,
   });
+  const candles15m = useSignalCandles(instrument, 15, {
+    spot: rawData?.underlyingValue,
+    isWsConnected: dataSource === "shoonya" && isWsConnected,
+  });
+  const candles1m = useSignalCandles(instrument, 1, {
+    spot: rawData?.underlyingValue,
+    isWsConnected: dataSource === "shoonya" && isWsConnected,
+  });
 
   // ── Reset UI state on symbol change ──────────────────────
   useEffect(() => {
@@ -177,7 +185,7 @@ export default function App({ initialSymbol = null }) {
     straddleInfo, tYears,
     activeRange,
   } = useChainDerived({ rawData, prevRawData, isIndex, isCommodity, selectedExpiry, scalpMode, lotSize: instrument.lot,
-    candles, marketOpen: mktStatus?.open && !error, now, signalInterval });
+    candles, candles15m, candles1m, marketOpen: mktStatus?.open && !error, now, signalInterval });
 
   // ── Snapshot history + breakout signals ──────────────────
   const { breakoutSignals, snapshots } = useSnapshotHistory({

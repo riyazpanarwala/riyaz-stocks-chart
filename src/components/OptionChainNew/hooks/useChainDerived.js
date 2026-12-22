@@ -26,7 +26,7 @@ const SIGNAL_HOLD_MS = 60_000;
  *   lotSize?:     number,
  * }} opts
  */
-export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = false, selectedExpiry, scalpMode, lotSize = 1, candles = [], marketOpen = false, now, signalInterval = 5 }) {
+export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = false, selectedExpiry, scalpMode, lotSize = 1, candles = [], candles15m = [], candles1m = [], marketOpen = false, now, signalInterval = 5 }) {
   // ── Parse current rows ─────────────────────────────────────
   const { rows, expiries, selectedExpiry: activeExpiry, underlyingValue } = useMemo(() => {
     if (!rawData) return { rows: [], expiries: [], selectedExpiry: null, underlyingValue: 0 };
@@ -109,9 +109,9 @@ export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = f
     () => (rows.length ? generateSignal(rows, atm, pcr, underlyingValue, {
       prevRows: prevRawData?.expiry === rawData?.expiry ? prevRows : [],
       prevSpot: prevRawData?.underlyingValue, expiry: activeExpiry, prevExpiry: isIndex ? prevRawData?.expiry : activeExpiry,
-      timestamp: rawData?.timestamp, prevTimestamp: prevRawData?.timestamp, candles, marketOpen, now, intervalMinutes: signalInterval, isCommodity,
+      timestamp: rawData?.timestamp, prevTimestamp: prevRawData?.timestamp, candles, candles15m, candles1m, marketOpen, now, intervalMinutes: signalInterval, isCommodity,
     }) : null),
-    [rows, atm, pcr, underlyingValue, prevRows, rawData, prevRawData, activeExpiry, isIndex, isCommodity, candles, marketOpen, now, signalInterval],
+    [rows, atm, pcr, underlyingValue, prevRows, rawData, prevRawData, activeExpiry, isIndex, isCommodity, candles, candles15m, candles1m, marketOpen, now, signalInterval],
   );
 
   const chainKey = `${activeExpiry || ""}:${signalInterval}:${isCommodity}`;

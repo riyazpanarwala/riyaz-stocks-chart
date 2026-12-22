@@ -24,7 +24,7 @@ export function expiryIsActive(expiry, now = Date.now(), isCommodity = false) {
 
 export function beforeEntryCutoff(now = Date.now(), isCommodity = false) {
   const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
-  return isCommodity ? (time >= "09:00" && time < "23:20") : (time >= "09:30" && time < "15:20");
+  return isCommodity ? (time >= "09:00" && time < "23:20") : (time >= "09:15" && time < "15:20");
 }
 
 export function isolateExpiry(rows = [], selectedExpiry = null) {
