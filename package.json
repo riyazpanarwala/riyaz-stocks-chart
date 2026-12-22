@@ -14,6 +14,7 @@
     "paperTrade": "node scripts/paperTrade.mjs",
     "scan": "node scripts/scan.mjs",
     "scan:breakouts": "node --env-file-if-exists=.env scripts/scanBreakouts.mjs",
+    "scan:btst": "node --env-file-if-exists=.env scripts/scanBtstMomentum.mjs",
     "scan:weekly-rsi": "node --env-file-if-exists=.env scripts/scanNifty500WeeklyRsi.mjs",
     "scan:ema-range": "node --env-file-if-exists=.env scripts/scanNiftyTotalMarketEmaRange.mjs",
     "signal": "node scripts/generateSignal.mjs",

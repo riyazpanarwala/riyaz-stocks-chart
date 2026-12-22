@@ -10,6 +10,11 @@
 
 import { isHoliday } from "../src/components/utils/indianstockmarket.js";
 import { getNextDayOptionSignal } from "../src/services/market/nextDayOptionSignalService.js";
+import { runBtstScan } from "./scanBtstMomentum.mjs";
+
+const cliArgs = process.argv.slice(2);
+const runOptions = !cliArgs.includes("--only-btst");
+const runBtst = !cliArgs.includes("--no-btst");
 
 function getNext315IstDate() {
   const now = new Date();
@@ -57,30 +62,60 @@ function getNext315IstDate() {
 }
 
 async function runScheduledSignal() {
-  console.log(`\n⏰ [${new Date().toISOString()}] Firing 3:15 PM IST Next-Day Option Signal...`);
-  try {
-    const res = await getNextDayOptionSignal({
-      forceRefresh: true,
-      dispatchTelegram: true,
-      saveReport: true,
-    });
+  console.log(`\n⏰ [${new Date().toISOString()}] Firing 3:15 PM IST scheduled jobs...`);
 
-    console.log("✔ 3:15 PM Signal Execution Complete:");
-    console.log(`  • Signal: ${res.result.primarySignal}`);
-    console.log(`  • Score:  ${res.result.finalScore}`);
-    console.log(`  • Status: ${res.result.status}`);
-    if (res.telegramSent) {
-      console.log("  • Telegram: Dispatched successfully");
-    } else {
-      console.warn("  • Telegram: Not sent (check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env)");
+  if (runOptions) {
+    try {
+      const res = await getNextDayOptionSignal({
+        forceRefresh: true,
+        dispatchTelegram: true,
+        saveReport: true,
+      });
+
+      console.log("✔ 3:15 PM Option Signal Execution Complete:");
+      console.log(`  • Signal: ${res.result.primarySignal}`);
+      console.log(`  • Score:  ${res.result.finalScore}`);
+      console.log(`  • Status: ${res.result.status}`);
+      if (res.telegramSent) {
+        console.log("  • Telegram: Dispatched successfully");
+      } else {
+        console.warn("  • Telegram: Not sent (check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env)");
+      }
+    } catch (err) {
+      console.error("✖ Scheduled option signal error:", err.message);
     }
-  } catch (err) {
-    console.error("✖ Scheduled run error:", err.message);
+  }
+
+  if (runBtst) {
+    console.log("\n🚀 Firing 3:15 PM IST Nifty 500 BTST Momentum Scan [Shoonya Only]...");
+    try {
+      const btst = await runBtstScan({
+        refresh: true,
+        live: true,
+        telegram: true,
+        silent: false,
+      });
+
+      console.log("✔ 3:15 PM BTST Scan Complete:");
+      console.log(`  • Date:    ${btst.asOfDate}`);
+      console.log(`  • Scanned: ${btst.scanned}/${btst.universeSize} (${btst.failed} skipped)`);
+      console.log(`  • Nifty:   ${btst.nifty.close?.toFixed(2)} vs EMA20 ${btst.nifty.ema20?.toFixed(2)} (${btst.nifty.aboveEma20 ? "RISK-ON" : "CAUTION"})`);
+      console.log(`  • STRICT:  ${btst.strict.map((s) => s.symbol).join(", ") || "None"}`);
+      console.log(`  • CORE:    ${btst.core.map((s) => s.symbol).join(", ") || "None"}`);
+      if (btst.telegramSent) {
+        console.log("  • Telegram: BTST alert dispatched successfully");
+      } else {
+        console.warn("  • Telegram: BTST alert not sent (check TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env)");
+      }
+    } catch (err) {
+      console.error("✖ Scheduled BTST scan error:", err.message);
+    }
   }
 }
 
 console.log("=========================================================================");
-console.log("  🕒 NIFTY 3:15 PM IST NEXT-DAY OPTION SIGNAL SCHEDULER STARTED");
+console.log("  🕒 3:15 PM IST SCHEDULER (NIFTY OPTION SIGNAL + SHOONYA BTST SCANNER)");
+console.log(`  Active jobs: Option Signal=${runOptions ? "ON" : "OFF"} | BTST Scan=${runBtst ? "ON" : "OFF"}`);
 console.log("=========================================================================");
 
 function scheduleLoop() {
