@@ -10,6 +10,7 @@
 import { ema } from "../../../engine/indicators/ema.js";
 import { aggregateActivity, nearestLevels, wallState } from "./analysis.js";
 import { pcrLabel } from "./formatters.js";
+import { calcOptionGreeks } from "./greeksEngine.js";
 import { topResistance, topSupport, strikePitch } from "./parsers.js";
 import {
   beforeEntryCutoff,
@@ -571,6 +572,27 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
       const target2Spot = walls[1] != null
         ? walls[1] - dir * buffer
         : spot + dir * riskPoints * (MIN_RISK_REWARD + 1);
+      const leg = atmRow?.[candidateSide];
+      const expiryMs = marketTimestamp(`${leg?.expiryDate} ${isCommodity ? "23:30:00" : "15:30:00"}`);
+      const tYears = Number.isFinite(expiryMs)
+        ? Math.max(0.0005, (expiryMs - now) / (365 * 86_400_000))
+        : 7 / 365;
+      const greeks = calcOptionGreeks({
+        spot,
+        strike: atm,
+        tYears,
+        iv: leg?.impliedVolatility || 0,
+        side: candidateSide,
+      });
+      // PE delta is negative in Black-Scholes; buildPositionPlan expects 0 < delta <= 1
+      const effectiveDelta = Number.isFinite(greeks.delta)
+        ? Math.min(0.95, Math.max(0.1, Math.abs(greeks.delta)))
+        : 0.5;
+      const sessionMinutes = isCommodity ? 14 * 60 + 30 : 375;
+      const maxHoldTheta = Number.isFinite(greeks.thetaDaily)
+        ? round(Math.abs(greeks.thetaDaily) * (40 / sessionMinutes))
+        : null;
+
       const estRoundTripCost = Number.isFinite(quote.ask) && quote.ask > 0
         ? Math.max(MIN_ROUND_TRIP_COST, round(quote.ask * ROUND_TRIP_COST_PCT))
         : 0;
@@ -581,10 +603,11 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
         invalidationSpot: entry1m.pullbackSwing,
         targetSpot: target1Spot,
         target2Spot,
+        delta: effectiveDelta,
         roundTripCost: estRoundTripCost,
       });
       if (candidatePlan && candidatePlan.riskRewardRatio >= MIN_RISK_REWARD) {
-        plan = candidatePlan;
+        plan = { ...candidatePlan, greeks, maxHoldTheta };
       } else if (walls[0] != null) {
         blockedByWall = walls[0];
       }

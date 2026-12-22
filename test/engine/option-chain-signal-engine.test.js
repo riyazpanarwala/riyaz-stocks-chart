@@ -398,6 +398,30 @@ test("EMA 9/15 Strategy: Rejects borderline gross R:R after costs and blocks 0DT
   assert.match(zeroDteSig.reason, /0DTE/i);
 });
 
+test("EMA 9/15 Strategy: Uses real Black-Scholes delta and attaches 40m theta bleed estimate", () => {
+  const rows = [
+    buildMockRow(24400, { ceOi: 10000, peOi: 90000 }),
+    buildMockRow(24500, { ceOi: 10000, peOi: 120000 }),
+    buildMockRow(24550, { ceOi: 10000, peOi: 50000 }),
+    buildMockRow(24650, { ceOi: 200000, peOi: 10000 }),
+    buildMockRow(24750, { ceOi: 180000, peOi: 10000 }),
+    buildMockRow(24850, { ceOi: 150000, peOi: 10000 }),
+  ];
+  // Spot 24538 vs ATM strike 24550 (4 DTE, 6.5% r) -> Black-Scholes delta ~0.509, not hardcoded 0.5
+  const sig = generateSignal(rows, 24550, 1.1, 24538, {
+    now: NOW,
+    marketOpen: true,
+    candles15m: bullish15mCandles(),
+    candles1m: bullish1mCrossReturn(),
+  });
+
+  assert.equal(sig.rawSignal, "BUY CALL");
+  assert.notEqual(sig.tradePlan.delta, 0.5);
+  assert.ok(sig.tradePlan.delta > 0.1 && sig.tradePlan.delta < 0.95);
+  assert.ok(sig.tradePlan.greeks);
+  assert.ok(Number.isFinite(sig.tradePlan.maxHoldTheta) && sig.tradePlan.maxHoldTheta > 0);
+});
+
 test("EMA 9/15 Strategy: Neutral / empty data handled gracefully", () => {
   const emptySig = generateSignal([], 0, 0, 0);
   assert.equal(emptySig.rawSignal, "NO TRADE");
