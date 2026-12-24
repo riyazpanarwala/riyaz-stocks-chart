@@ -94,6 +94,7 @@ export default function App({ initialSymbol = null }) {
   const [instrument,     setInstrument]     = useState(() => initialSymbol ?? FO_LIST[0]);
   const [scalpMode,      setScalpMode]      = useState(false);
   const [signalInterval, setSignalInterval] = useState(5);
+  const [signalMode,     setSignalMode]     = useState("intraday");
   const [activeTab,      setActiveTab]      = useState("oi");
   const [selectedExpiry, setSelectedExpiry] = useState(null);
   const isInitializedRef = useRef(false);
@@ -166,6 +167,10 @@ export default function App({ initialSymbol = null }) {
     spot: rawData?.underlyingValue,
     isWsConnected: dataSource === "shoonya" && isWsConnected,
   });
+  const candles5m = useSignalCandles(instrument, 5, {
+    spot: rawData?.underlyingValue,
+    isWsConnected: dataSource === "shoonya" && isWsConnected,
+  });
   const candles15m = useSignalCandles(instrument, 15, {
     spot: rawData?.underlyingValue,
     isWsConnected: dataSource === "shoonya" && isWsConnected,
@@ -188,8 +193,8 @@ export default function App({ initialSymbol = null }) {
     atm, pcr, maxPain, sig, chartData,
     straddleInfo, tYears,
     activeRange,
-  } = useChainDerived({ rawData, prevRawData, isIndex, isCommodity, selectedExpiry, scalpMode, lotSize: instrument.lot,
-    candles, candles15m, candles1m, marketOpen: mktStatus?.open && !error, now, signalInterval });
+  } = useChainDerived({ rawData, prevRawData, isIndex, isCommodity, selectedExpiry, scalpMode, lotSize: instrument.lot, symbol: instrument.symbol,
+    candles, candles5m, candles15m, candles1m, signalMode, marketOpen: mktStatus?.open && !error, now, signalInterval });
 
   // ── Snapshot history + breakout signals ──────────────────
   const { breakoutSignals, snapshots } = useSnapshotHistory({
@@ -359,6 +364,37 @@ export default function App({ initialSymbol = null }) {
                     }}
                   >
                     {tf.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Strategy Mode Toggle: Intraday (15m) vs Scalp (5m) */}
+            <div
+              title="Strategy mode: Intraday uses 15m trend + OI wall targets; Scalp uses 5m trend + quick spot targets (NIFTY 25 pts, SENSEX 75 pts)"
+              style={{
+                display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
+                border: `1px solid ${signalMode === "scalp" ? C.yellow : C.border}`, borderRadius: 7, padding: 2, background: C.surface,
+              }}
+            >
+              {[
+                { id: "intraday", label: "Intraday 15m" },
+                { id: "scalp", label: "Scalp 5m" },
+              ].map((m) => {
+                const active = signalMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSignalMode(m.id)}
+                    style={{
+                      border: 0, borderRadius: 5, padding: "5px 8px", cursor: "pointer",
+                      background: active ? (m.id === "scalp" ? "#2e240b" : "#14253d") : "transparent",
+                      color: active ? (m.id === "scalp" ? C.yellow : C.blue) : C.muted,
+                      fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: active ? 700 : 500,
+                    }}
+                  >
+                    {m.label}
                   </button>
                 );
               })}

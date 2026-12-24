@@ -132,7 +132,7 @@ test("EMA 9/15 Strategy: 15m bullish + 1m cross-and-return triggers BUY CALL wit
   // Real wall target (24650) minus 5% median pitch buffer (100 * 0.05 = 5)
   assert.equal(sig.tradePlan.targetSpot, 24645);
   assert.ok(sig.tradePlan.roundTripCost >= 2);
-  assert.ok(sig.tradePlan.riskRewardRatio >= 2);
+  assert.ok(sig.tradePlan.riskRewardRatio >= 1.5);
   assert.equal(sig.emaStrategy.checklist.every((c) => c.passed), true);
 });
 
@@ -163,7 +163,7 @@ test("EMA 9/15 Strategy: 15m bearish + 1m cross-and-return triggers BUY PUT with
   // Real wall target (24400) plus 5% median pitch buffer (100 * 0.05 = 5)
   assert.equal(sig.tradePlan.targetSpot, 24405);
   assert.ok(sig.tradePlan.roundTripCost >= 2);
-  assert.ok(sig.tradePlan.riskRewardRatio >= 2);
+  assert.ok(sig.tradePlan.riskRewardRatio >= 1.5);
 });
 
 test("EMA 9/15 Strategy: Rejects BUY CALL when nearby opposing OI wall blocks 1:2 R:R", () => {
@@ -221,7 +221,7 @@ test("EMA 9/15 Strategy: Flat/tangled 15m EMAs and price between EMAs produce NO
 });
 
 test("EMA 9/15 Strategy: Tangled EMAs and unaligned counter-trend spikes produce NO TRADE", () => {
-  // EMAs slowly drifting upward together but barely separated (< 0.08%) -> SIDEWAYS
+  // EMAs slowly drifting upward together (barely separated < 0.05% and flat slope < 0.03%) -> SIDEWAYS
   const tangledCloses = Array.from({ length: 24 }, (_, i) => 24500 + i * 2);
   const tangledTrend = evaluateTrend15m(makeCandles(tangledCloses, 15, NOW), { now: NOW });
   assert.equal(tangledTrend.trend, "SIDEWAYS");
@@ -360,11 +360,11 @@ test("EMA 9/15 Strategy: Rejects weak doji body, out-of-range SL, and stale quot
 });
 
 test("EMA 9/15 Strategy: Rejects borderline gross R:R after costs and blocks 0DTE afternoon entries", () => {
-  // Borderline PUT trade: gross R:R is ~2.24, net of ₹2 round-trip cost drops to ~1.94 (< 2.0)
+  // Borderline PUT trade: gross R:R is ~1.68, net of ₹2 round-trip cost drops to ~1.43 (< 1.5)
   const borderlinePutRows = [
-    buildMockRow(24250, { ceOi: 10000, peOi: 150000 }),
-    buildMockRow(24350, { ceOi: 10000, peOi: 180000 }),
-    buildMockRow(24450, { ceOi: 10000, peOi: 200000 }),
+    buildMockRow(24270, { ceOi: 10000, peOi: 150000 }),
+    buildMockRow(24370, { ceOi: 10000, peOi: 180000 }),
+    buildMockRow(24470, { ceOi: 10000, peOi: 200000 }),
     buildMockRow(24500, { ceOi: 50000, peOi: 10000 }),
     buildMockRow(24550, { ceOi: 80000, peOi: 10000 }),
     buildMockRow(24600, { ceOi: 120000, peOi: 10000 }),
@@ -422,7 +422,7 @@ test("EMA 9/15 Strategy: Uses real Black-Scholes delta and attaches 40m theta bl
   assert.ok(Number.isFinite(sig.tradePlan.maxHoldTheta) && sig.tradePlan.maxHoldTheta > 0);
 });
 
-test("EMA 9/15 Strategy: Blocks BUY CALL when intraday option-chain flow is strongly bearish", () => {
+test("EMA 9/15 Strategy: Warns (does not hard-block) BUY CALL when intraday option-chain flow is bearish", () => {
   // Previous snapshot -> current snapshot shows heavy Call short buildup & Put long buildup (bearish)
   const prevRows = [
     buildMockRow(24400, { ceOi: 10000, peOi: 90000 }),
@@ -454,8 +454,8 @@ test("EMA 9/15 Strategy: Blocks BUY CALL when intraday option-chain flow is stro
   });
 
   assert.equal(sig.activity.bias, -1);
-  assert.equal(sig.rawSignal, "NO TRADE");
-  assert.match(sig.reason, /conflicts with 15m bullish trend/i);
+  assert.equal(sig.rawSignal, "BUY CALL");
+  assert.match(sig.reason, /flow conflicts/i);
   assert.equal(sig.emaStrategy.checklist.find((c) => c.id === "oiNoConflict")?.passed, false);
 });
 
@@ -472,6 +472,124 @@ test("EMA 9/15 Strategy: Neutral / empty data handled gracefully", () => {
   assert.equal(neutralSig.rawSignal, "NO TRADE");
   assert.equal(neutralSig.strength, 0);
   assert.equal(neutralSig.strengthLabel, "Weak");
+});
+
+test("EMA 9/15 Strategy: 1m EMA touch-and-reject triggers BUY PUT without full close past both EMAs", () => {
+  // Steadily falling 1m candles staying below both EMAs (no full opposite-side close).
+  // Final candle wicks up into the EMA 9-15 zone (high 24570) and closes red below both with >=50% body.
+  const closes = [
+    24600, 24596, 24592, 24588, 24584, 24580, 24576, 24572, 24568, 24564,
+    24560, 24556, 24552, 24548, 24544, 24540, 24536, 24532, 24528, 24524,
+    24520, 24516, 24512,
+  ];
+  const opens = [...closes.slice(0, -1).map((c, i) => (i === 0 ? c + 1 : closes[i - 1])), 24552];
+  const highs = closes.map((c, i) => (i === closes.length - 1 ? 24560 : c + 1));
+  const lows = closes.map((c, i) => (i === closes.length - 1 ? 24510 : c - 1));
+  const touchCandles = makeCandles(closes, 1, NOW, { opens, highs, lows });
+
+  const entry = evaluateEntry1m(touchCandles, -1, { now: NOW });
+  assert.equal(entry.triggered, true);
+  assert.equal(entry.entryType, "EMA_TOUCH");
+  assert.equal(entry.pullbackSwing, 24560);
+
+  // Weak body on touch-and-reject -> WAITING_MOMENTUM
+  const weakCandles = [...touchCandles];
+  weakCandles[weakCandles.length - 1] = {
+    ...weakCandles[weakCandles.length - 1],
+    open: 24514,
+    close: 24512,
+    high: 24560,
+    low: 24510,
+  };
+  const weakEntry = evaluateEntry1m(weakCandles, -1, { now: NOW });
+  assert.equal(weakEntry.triggered, false);
+  assert.equal(weakEntry.stage, "WAITING_MOMENTUM");
+
+  // End-to-end BUY PUT with real OI support wall leaving >= 1:1.5 net R:R
+  const rows = [
+    buildMockRow(24200, { ceOi: 10000, peOi: 150000 }),
+    buildMockRow(24300, { ceOi: 10000, peOi: 180000 }),
+    buildMockRow(24400, { ceOi: 10000, peOi: 200000 }),
+    buildMockRow(24500, { ceOi: 50000, peOi: 10000 }),
+    buildMockRow(24550, { ceOi: 80000, peOi: 10000 }),
+  ];
+  const sig = generateSignal(rows, 24500, 0.8, 24512, {
+    now: NOW,
+    marketOpen: true,
+    candles15m: bearish15mCandles(),
+    candles1m: touchCandles,
+  });
+  assert.equal(sig.rawSignal, "BUY PUT");
+  assert.equal(sig.emaStrategy.entry1m.entryType, "EMA_TOUCH");
+  assert.equal(sig.tradePlan.invalidationSpot, 24560);
+});
+
+test("EMA 9/15 Strategy: Scalp mode uses 5m trend and fixed quick targets (NIFTY 25 pts, SENSEX 75 pts)", () => {
+  // 5m bullish trend
+  const closes5m = Array.from({ length: 24 }, (_, i) => 24400 + i * 8);
+  const candles5m = makeCandles(closes5m, 5, NOW);
+
+  // Tight 1m touch-and-reject CALL setup (step 2.5 -> EMA9 ~24578, low 24577 -> risk 11 pts <= 18 pts max on NIFTY)
+  const closes1m = Array.from({ length: 23 }, (_, i) => 24533 + i * 2.5); // ends at 24588
+  const opens1m = [...closes1m.slice(0, -1).map((c, i) => (i === 0 ? c - 1 : closes1m[i - 1])), 24579];
+  const lows1m = closes1m.map((c, i) => (i === closes1m.length - 1 ? 24577 : c - 1));
+  const highs1m = closes1m.map((c, i) => (i === closes1m.length - 1 ? 24589 : c + 1));
+  const candles1m = makeCandles(closes1m, 1, NOW, { opens: opens1m, highs: highs1m, lows: lows1m });
+
+  const niftyRows = [
+    buildMockRow(24550, { ceOi: 50000, peOi: 90000 }),
+    buildMockRow(24600, { ceOi: 250000, peOi: 20000 }), // close OI wall — ignored in scalp mode
+  ];
+  const niftyScalp = generateSignal(niftyRows, 24600, 1.1, 24588, {
+    now: NOW,
+    marketOpen: true,
+    mode: "scalp",
+    symbol: "NIFTY",
+    candles5m,
+    candles1m,
+  });
+  assert.equal(niftyScalp.rawSignal, "BUY CALL");
+  assert.equal(niftyScalp.emaStrategy.mode, "scalp");
+  assert.equal(niftyScalp.emaStrategy.trendIntervalMinutes, 5);
+  assert.equal(niftyScalp.tradePlan.invalidationSpot, 24577);
+  assert.equal(niftyScalp.tradePlan.targetSpot, 24613); // 24588 + 25 pts
+
+  // Same 1m setup but with wide SL (> 18 pts on NIFTY) -> rejected
+  const wideLows = closes1m.map((c, i) => (i === closes1m.length - 1 ? 24565 : c - 1));
+  const wideOpens = [...closes1m.slice(0, -1).map((c, i) => (i === 0 ? c - 1 : closes1m[i - 1])), 24570];
+  const wideScalp = generateSignal(niftyRows, 24600, 1.1, 24588, {
+    now: NOW,
+    marketOpen: true,
+    mode: "scalp",
+    symbol: "NIFTY",
+    candles5m,
+    candles1m: makeCandles(closes1m, 1, NOW, { opens: wideOpens, highs: highs1m, lows: wideLows }),
+  });
+  assert.equal(wideScalp.rawSignal, "NO TRADE");
+  assert.match(wideScalp.reason, /too wide/i);
+
+  // SENSEX scalp target = +75 pts (risk = 40 pts <= 50 pts max)
+  const sensexCloses5m = Array.from({ length: 24 }, (_, i) => 82000 + i * 25);
+  const sensexCloses1m = Array.from({ length: 23 }, (_, i) => 82300 + i * 10);
+  const sLast = sensexCloses1m[sensexCloses1m.length - 1]; // 82520
+  const sensexOpens1m = [...sensexCloses1m.slice(0, -1).map((c, i) => (i === 0 ? c - 1 : sensexCloses1m[i - 1])), sLast - 35];
+  const sensexLows1m = sensexCloses1m.map((c, i) => (i === sensexCloses1m.length - 1 ? sLast - 40 : c - 2));
+  const sensexHighs1m = sensexCloses1m.map((c, i) => (i === sensexCloses1m.length - 1 ? sLast + 2 : c + 2));
+  const sensexRows = [
+    buildMockRow(82500, { ceOi: 50000, peOi: 90000 }),
+    buildMockRow(82600, { ceOi: 150000, peOi: 20000 }),
+  ];
+  const sensexScalp = generateSignal(sensexRows, 82500, 1.1, sLast, {
+    now: NOW,
+    marketOpen: true,
+    mode: "scalp",
+    symbol: "SENSEX",
+    candles5m: makeCandles(sensexCloses5m, 5, NOW),
+    candles1m: makeCandles(sensexCloses1m, 1, NOW, { opens: sensexOpens1m, highs: sensexHighs1m, lows: sensexLows1m }),
+  });
+  assert.equal(sensexScalp.rawSignal, "BUY CALL");
+  assert.equal(sensexScalp.tradePlan.invalidationSpot, sLast - 40);
+  assert.equal(sensexScalp.tradePlan.targetSpot, sLast + 75);
 });
 
 test("Strike Table Buildup: Side-aware buildup correctly differentiates CE and PE", () => {

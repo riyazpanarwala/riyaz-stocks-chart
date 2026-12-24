@@ -6,7 +6,7 @@
 import React, { useState, useEffect } from "react";
 import { C, REFRESH_MS } from "../constants.js";
 import { pcrLabel } from "../utils/formatters.js";
-import { sigMeta } from "../utils/signalEngine.js";
+import { MIN_RISK_REWARD, sigMeta } from "../utils/signalEngine.js";
 import { marketTimestamp } from "../utils/tradeRules.js";
 import { ShimmerBar } from "./Primitives.jsx";
 
@@ -61,7 +61,7 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
               : sig.emaStrategy.trend15m.trend === "BEARISH" ? C.red
               : C.yellow,
           }}>
-            15m: {sig.emaStrategy.trend15m.trend}
+            {sig.emaStrategy.trendIntervalMinutes ?? 15}m{sig.emaStrategy.mode === "scalp" ? " Scalp" : ""}: {sig.emaStrategy.trend15m.trend}
           </span>
           <span style={{ color: C.muted }}>
             EMA9: <b style={{ color: C.text }}>{sig.emaStrategy.trend15m.ema9 ?? "—"}</b>
@@ -85,7 +85,7 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
             </span>
           ) : sig.emaStrategy.entry1m.pullbackSwing != null && (
             <span style={{ color: C.yellow }}>
-              SL Swing: <b>{sig.emaStrategy.entry1m.pullbackSwing}</b> (min 1:2 net R:R)
+              SL Swing: <b>{sig.emaStrategy.entry1m.pullbackSwing}</b> (min 1:{sig.emaStrategy.minRiskReward ?? MIN_RISK_REWARD} net R:R)
             </span>
           )}
           <span
