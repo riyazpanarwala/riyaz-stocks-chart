@@ -382,6 +382,25 @@ export default function OptionPremiumChart({
     load();
   }, [load]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const shoonyaStatus = url.searchParams.get("shoonya");
+    if (!shoonyaStatus) return;
+
+    const reason = url.searchParams.get("reason");
+    url.searchParams.delete("shoonya");
+    url.searchParams.delete("reason");
+    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+
+    if (shoonyaStatus === "connected") {
+      setAuthMessage("Connected via Shoonya OAuth. Token saved to .env.");
+      load();
+    } else if (shoonyaStatus === "error") {
+      setAuthMessage(reason || "Could not connect Shoonya via callback.");
+    }
+  }, [load]);
+
   // Handle incoming live tick from Shoonya WebSocket
   const handleLiveTick = useCallback(
     (tick) => {
@@ -1194,23 +1213,37 @@ export default function OptionPremiumChart({
           {auth.configured ? (
             <>
               <p style={{ margin: "4px 0" }}>
-                Shoonya access tokens expire after 24 hours. To generate a fresh token:
+                Shoonya access tokens expire daily. Click below to log in on Shoonya — with your Redirect URL set to{" "}
+                <code>http://localhost:3000/api/shoonya-callback</code>, it saves the token automatically and returns you here.
               </p>
-              <ol style={{ paddingLeft: 18, margin: "6px 0 10px" }}>
-                <li>
-                  <a
-                    href={auth.authorizeUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{ color: C.blue, textDecoration: "underline" }}
-                  >
-                    Open Shoonya OAuth login page
-                  </a>
-                </li>
-                <li>Sign in with your Shoonya credentials and TOTP.</li>
-                <li>Copy the <code>code</code> parameter from the browser URL bar after redirect.</li>
-                <li>Paste the authorization code below and click &quot;Generate token&quot;.</li>
-              </ol>
+              <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", margin: "8px 0 10px" }}>
+                <a
+                  href={auth.authorizeUrl}
+                  style={{
+                    display: "inline-block",
+                    borderRadius: 6,
+                    padding: "7px 14px",
+                    background: C.blue,
+                    color: C.bg,
+                    fontWeight: 600,
+                    fontSize: 11,
+                    textDecoration: "none",
+                  }}
+                >
+                  Login with Shoonya
+                </a>
+                <a
+                  href={auth.authorizeUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: C.blue, fontSize: 11, textDecoration: "underline" }}
+                >
+                  Open in new tab (manual)
+                </a>
+              </div>
+              <p style={{ margin: "6px 0 6px" }}>
+                Manual fallback (if your Redirect URL is not set to the local callback): paste the <code>code</code> parameter below.
+              </p>
               <form onSubmit={connectShoonya} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <input
                   aria-label="Shoonya authorization code"
