@@ -10,6 +10,7 @@ import FO_LIST from "./FOlist.js";
 import { pcrLabel } from "./utils/formatters.js";
 import { playBreakoutChime } from "./utils/soundAlerts.js";
 import {
+  sendBreakoutSignalTelegramAction,
   sendMockTradeTelegramAction,
   sendOptionBuySignalTelegramAction,
 } from "../../app/actions/optionSignalTelegram.js";
@@ -240,8 +241,14 @@ export default function App({ initialSymbol = null }) {
     if (key !== lastAlertedBreakoutRef.current) {
       lastAlertedBreakoutRef.current = key;
       if (soundEnabled) playBreakoutChime();
+      sendBreakoutSignalTelegramAction({
+        symbol: instrument?.symbol,
+        expiry: activeExpiry,
+        spot: underlyingValue,
+        signal: topBreakout,
+      }).catch(() => {});
     }
-  }, [breakoutSignals, soundEnabled, instrument?.symbol, activeExpiry]);
+  }, [breakoutSignals, soundEnabled, instrument?.symbol, activeExpiry, underlyingValue]);
 
   // ── Telegram alert trigger for confirmed BUY CALL / BUY PUT ─
   const lastTelegramSignalRef = useRef(null);

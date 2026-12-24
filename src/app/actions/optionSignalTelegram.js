@@ -173,3 +173,68 @@ export async function sendMockTradeTelegramAction(trade) {
 
   return res;
 }
+
+function buildBreakoutSignalMessage({
+  symbol,
+  expiry,
+  spot,
+  signal,
+}) {
+  const type = String(signal?.type || "BREAKOUT");
+  const isBull = type.includes("BULLISH");
+  const isBear = type.includes("BEARISH");
+  const icon = isBull ? "🚀" : isBear ? "🔻" : "⚡";
+  const istTime = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  }).format(new Date());
+
+  const lines = [
+    `${icon} BREAKOUT SIGNAL DETECTED`,
+    `Instrument: ${symbol || "—"} | Expiry: ${expiry || "—"}`,
+    `Type: ${type} | Strength: ${signal?.strength ?? "—"}%`,
+    `Spot: ${fmt(spot, 1)}`,
+  ];
+  if (signal?.title) lines.push(`Signal: ${signal.title}`);
+  if (signal?.message || signal?.detail || signal?.reason) {
+    lines.push(`Detail: ${signal.message || signal.detail || signal.reason}`);
+  }
+  lines.push(`Detected: ${istTime} IST`);
+  lines.push("Sent even if another EMA/mock trade is currently open.");
+  return lines.join("\n");
+}
+
+/**
+ * Server Action: sendBreakoutSignalTelegramAction
+ * Always notifies Telegram when a high-conviction (65%+) breakout signal is detected,
+ * even if an EMA or mock trade is already open. Deduplicates by symbol + expiry + signal.id.
+ */
+export async function sendBreakoutSignalTelegramAction(payload) {
+  const signal = payload?.signal;
+  if (!signal?.id || (signal.strength ?? 0) < 65) {
+    return { sent: false, skipped: true, reason: "Below 65% strength or missing id." };
+  }
+
+  const key = `brk:${payload.symbol || ""}:${payload.expiry || ""}:${signal.id}`;
+  if (sentKeys.has(key)) {
+    return { sent: false, skipped: true, duplicate: true };
+  }
+
+  const text = buildBreakoutSignalMessage(payload);
+  const res = await sendTelegramMessage(text);
+
+  if (res?.sent) {
+    if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
+      const oldest = sentKeys.values().next().value;
+      sentKeys.delete(oldest);
+    }
+    sentKeys.add(key);
+  }
+
+  return res;
+}
