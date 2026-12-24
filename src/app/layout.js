@@ -4,6 +4,7 @@ import Script from "next/script";
 import { GOOGLE_ANALYTICS_GA_ID } from "../components/config";
 import ThemeProvider from "../components/ThemeProvider";
 import MotionShell from "../components/MotionShell";
+import BtstAutoScheduler from "../components/BtstAutoScheduler";
 import JsonLd from "../components/JsonLd";
 import { SITE_URL } from "../lib/siteConfig";
 
@@ -182,6 +183,7 @@ export default function RootLayout({ children }) {
         )}
 
         <ThemeProvider>
+          <BtstAutoScheduler />
           <MotionShell>{children}</MotionShell>
         </ThemeProvider>
         <Analytics />
