@@ -102,6 +102,10 @@ export function useMockTrading({
 
     const { strike: recommendedStrike, side, ltp, ask, estDelta } = selection;
     const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}`;
+    const maxOptRiskPct = sig?.emaStrategy?.mode === "scalp" ? 0.15 : 0.20;
+    const spotStopOverride = !activeBreakout && Number.isFinite(sig?.tradePlan?.invalidationSpot)
+      ? sig.tradePlan.invalidationSpot
+      : null;
     const plan = resolveLockedPlan(null, {
       hasAction: true,
       signalKey,
@@ -111,6 +115,8 @@ export function useMockTrading({
       ltp,
       ask,
       estDelta,
+      maxOptRiskPct,
+      spotStopOverride,
       now,
     });
 

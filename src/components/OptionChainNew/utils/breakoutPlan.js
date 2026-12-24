@@ -77,21 +77,33 @@ export function buildBreakoutPlan({
   ltp = 0,
   ask = 0,
   estDelta = 0.75,
+  maxOptRiskPct = 0.20,
+  spotStopOverride = null,
   now = Date.now(),
 }) {
   const entryOptionPrice = ask > 0 ? ask : (ltp > 0 ? ltp : 0);
-  // Scale spot risk with both strike pitch and underlying level (~0.15% of spot)
-  // so high-priced indices like SENSEX/NIFTY aren't stopped out by 1-minute noise.
+  // Scale spot risk with both strike pitch and underlying level (~0.15% of spot),
+  // but honor a tighter structure SL override (e.g. EMA pullbackSwing) when valid.
   const pctSpotRisk = spot > 0 ? Math.round(spot * 0.0015) : 0;
-  const spotRisk = Math.max(1, Math.round(pitch * 0.75), pctSpotRisk);
+  const defaultSpotRisk = Math.max(1, Math.round(pitch * 0.75), pctSpotRisk);
+  const overrideRisk = Number.isFinite(spotStopOverride) && spot > 0
+    ? (isBull ? spot - spotStopOverride : spotStopOverride - spot)
+    : NaN;
+  const spotRisk = Number.isFinite(overrideRisk) && overrideRisk > 0
+    ? Math.max(1, Math.round(Math.min(defaultSpotRisk, overrideRisk)))
+    : defaultSpotRisk;
   const spotStop = isBull ? Math.round(spot - spotRisk) : Math.round(spot + spotRisk);
   const spotTgt1 = isBull ? Math.round(spot + spotRisk * 1.5) : Math.round(spot - spotRisk * 1.5);
   const spotTgt2 = isBull ? Math.round(spot + spotRisk * 2.2) : Math.round(spot - spotRisk * 2.2);
 
-  // Enforce a minimum 12% option-premium noise buffer so expensive ITM/ATM contracts
-  // (e.g. SENSEX ₹500+) don't get wicked out by normal bid-ask spread & IV jitter.
+  // Enforce a 12% minimum noise buffer AND cap option SL at maxOptRiskPct
+  // (20% Intraday default, 15% Scalp) so one stopped trade can't wipe out ~35% of premium.
   const minOptRisk = entryOptionPrice > 0 ? entryOptionPrice * 0.12 : 0;
-  const optRisk = Math.max(1, Math.round(Math.max(spotRisk * estDelta, minOptRisk)));
+  const maxOptRisk = entryOptionPrice > 0 && maxOptRiskPct > 0
+    ? entryOptionPrice * maxOptRiskPct
+    : Infinity;
+  const rawOptRisk = Math.max(spotRisk * estDelta, minOptRisk);
+  const optRisk = Math.max(1, Math.round(Math.min(rawOptRisk, maxOptRisk)));
   const optStop = Math.max(1, Math.round(entryOptionPrice - optRisk));
   const optTgt1 = Math.round(entryOptionPrice + optRisk * 1.5);
   const optTgt2 = Math.round(entryOptionPrice + optRisk * 2.2);
