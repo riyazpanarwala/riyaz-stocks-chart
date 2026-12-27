@@ -105,8 +105,8 @@ function defaultRows() {
   return [24400, 24500, 24550, 24600, 24700].map((sp) => buildMockRow(sp));
 }
 
-test("EMA 9/15 Strategy: 15m bullish + 1m cross-and-return triggers BUY CALL with swing low SL and real OI target R:R >= 2", () => {
-  // Place opposing CE OI wall far enough above spot (24650) for >= 1:2 R:R
+test("EMA 9/15 Strategy: 15m bullish + 1m cross-and-return triggers BUY CALL with swing low SL and real OI target R:R >= 1.5", () => {
+  // Place opposing CE OI wall far enough above spot (24650) for >= 1:1.5 R:R
   const rows = [
     buildMockRow(24400, { ceOi: 10000, peOi: 90000 }),
     buildMockRow(24500, { ceOi: 10000, peOi: 120000 }),
@@ -119,6 +119,7 @@ test("EMA 9/15 Strategy: 15m bullish + 1m cross-and-return triggers BUY CALL wit
   const sig = generateSignal(rows, 24550, 1.1, spot, {
     now: NOW,
     marketOpen: true,
+    timestamp: NOW,
     candles15m: bullish15mCandles(),
     candles1m: bullish1mCrossReturn(),
   });
@@ -136,8 +137,8 @@ test("EMA 9/15 Strategy: 15m bullish + 1m cross-and-return triggers BUY CALL wit
   assert.equal(sig.emaStrategy.checklist.every((c) => c.passed), true);
 });
 
-test("EMA 9/15 Strategy: 15m bearish + 1m cross-and-return triggers BUY PUT with swing high SL and real OI target R:R >= 2", () => {
-  // Place opposing PE OI wall far enough below spot (24400) for >= 1:2 net-of-cost R:R
+test("EMA 9/15 Strategy: 15m bearish + 1m cross-and-return triggers BUY PUT with swing high SL and real OI target R:R >= 1.5", () => {
+  // Place opposing PE OI wall far enough below spot (24400) for >= 1:1.5 net-of-cost R:R
   const rows = [
     buildMockRow(24200, { ceOi: 10000, peOi: 150000 }),
     buildMockRow(24300, { ceOi: 10000, peOi: 180000 }),
@@ -150,6 +151,7 @@ test("EMA 9/15 Strategy: 15m bearish + 1m cross-and-return triggers BUY PUT with
   const sig = generateSignal(rows, 24550, 0.9, spot, {
     now: NOW,
     marketOpen: true,
+    timestamp: NOW,
     candles15m: bearish15mCandles(),
     candles1m: bearish1mCrossReturn(),
   });
@@ -166,13 +168,14 @@ test("EMA 9/15 Strategy: 15m bearish + 1m cross-and-return triggers BUY PUT with
   assert.ok(sig.tradePlan.riskRewardRatio >= 1.5);
 });
 
-test("EMA 9/15 Strategy: Rejects BUY CALL when nearby opposing OI wall blocks 1:2 R:R", () => {
+test("EMA 9/15 Strategy: Rejects BUY CALL when nearby opposing OI wall blocks 1:1.5 R:R", () => {
   // Nearest resistance strike 24550 has massive OI, leaving only ~12 pts room vs 38 pts risk
   const rows = defaultRows();
   const spot = 24538;
   const sig = generateSignal(rows, 24550, 1.1, spot, {
     now: NOW,
     marketOpen: true,
+    timestamp: NOW,
     candles15m: bullish15mCandles(),
     candles1m: bullish1mCrossReturn(),
   });
@@ -320,6 +323,7 @@ test("EMA 9/15 Strategy: Rejects weak doji body, out-of-range SL, and stale quot
   const tightSig = generateSignal(tightRows, 24550, 1.1, 24508, {
     now: NOW,
     marketOpen: true,
+    timestamp: NOW,
     candles15m: bullish15mCandles(),
     candles1m: bullish1mCrossReturn(),
   });
@@ -330,6 +334,7 @@ test("EMA 9/15 Strategy: Rejects weak doji body, out-of-range SL, and stale quot
   const wideSig = generateSignal(rows, 24550, 1.1, 24560, {
     now: NOW,
     marketOpen: true,
+    timestamp: NOW,
     candles15m: bullish15mCandles(),
     candles1m: bullish1mCrossReturn(),
   });
@@ -411,6 +416,7 @@ test("EMA 9/15 Strategy: Uses real Black-Scholes delta and attaches 40m theta bl
   const sig = generateSignal(rows, 24550, 1.1, 24538, {
     now: NOW,
     marketOpen: true,
+    timestamp: NOW,
     candles15m: bullish15mCandles(),
     candles1m: bullish1mCrossReturn(),
   });
@@ -516,6 +522,7 @@ test("EMA 9/15 Strategy: 1m EMA touch-and-reject triggers BUY PUT without full c
   const sig = generateSignal(rows, 24500, 0.8, 24512, {
     now: NOW,
     marketOpen: true,
+    timestamp: NOW,
     candles15m: bearish15mCandles(),
     candles1m: touchCandles,
   });
@@ -543,6 +550,7 @@ test("EMA 9/15 Strategy: Scalp mode uses 5m trend and fixed quick targets (NIFTY
   const niftyScalp = generateSignal(niftyRows, 24600, 1.1, 24588, {
     now: NOW,
     marketOpen: true,
+    timestamp: NOW,
     mode: "scalp",
     symbol: "NIFTY",
     candles5m,
@@ -560,6 +568,7 @@ test("EMA 9/15 Strategy: Scalp mode uses 5m trend and fixed quick targets (NIFTY
   const wideScalp = generateSignal(niftyRows, 24600, 1.1, 24588, {
     now: NOW,
     marketOpen: true,
+    timestamp: NOW,
     mode: "scalp",
     symbol: "NIFTY",
     candles5m,
@@ -582,6 +591,7 @@ test("EMA 9/15 Strategy: Scalp mode uses 5m trend and fixed quick targets (NIFTY
   const sensexScalp = generateSignal(sensexRows, 82500, 1.1, sLast, {
     now: NOW,
     marketOpen: true,
+    timestamp: NOW,
     mode: "scalp",
     symbol: "SENSEX",
     candles5m: makeCandles(sensexCloses5m, 5, NOW),

@@ -46,7 +46,10 @@ export function legActivity(row, side, context = {}) {
   let priorOi = currentOi != null ? currentOi - (oi ?? 0) : null;
   let volume = numeric(leg.totalTradedVolume);
   if (context.mode === "intraday") {
-    const old = context.prevRows?.find((r) => r.strikePrice === row.strikePrice)?.[side];
+    const prevRow = context.prevByStrike
+      ? context.prevByStrike.get(row.strikePrice)
+      : context.prevRows?.find((r) => r.strikePrice === row.strikePrice);
+    const old = prevRow?.[side];
     if (!matchedSnapshots(context) || !old || old.available === false ||
         leg.expiryDate !== old.expiryDate || !(numeric(old.lastPrice) > 0) || !(numeric(leg.lastPrice) > 0)) {
       return { type: "Unavailable", oi: null, price: null, volume: null };
@@ -71,27 +74,35 @@ export function aggregateActivity(rows, atm, pitch, context = {}) {
   const result = { CE: {}, PE: {}, netCE: 0, netPE: 0, positiveAdditionsCE: 0, positiveAdditionsPE: 0, volumeCE: 0, volumePE: 0,
     volumeAvailable: true, bullish: 0, bearish: 0, bias: 0, timeframe: context.mode === "intraday" ? "Matched snapshots" : "Session change" };
   for (const side of ["CE", "PE"]) for (const type of categories) result[side][type] = { contracts: 0, weighted: 0 };
-  const local = (rows ?? []).filter(row => Math.abs(row.strikePrice - atm) / pitch <= (context.radius ?? 2));
-  const priorTotal = local.reduce((sum, row) => sum + ["CE", "PE"].reduce((s, side) =>
-    s + Math.max(0, legActivity(row, side, context).priorOi ?? 0), 0), 0);
+  const radius = context.radius ?? 2;
+  const activityCtx = context.mode === "intraday" && !context.prevByStrike && Array.isArray(context.prevRows)
+    ? { ...context, prevByStrike: new Map(context.prevRows.map((r) => [r.strikePrice, r])) }
+    : context;
+  const entries = [];
+  let priorTotal = 0;
   for (const row of rows ?? []) {
     const distance = Math.abs(row.strikePrice - atm) / pitch;
-    if (distance > (context.radius ?? 2)) continue;
+    if (distance > radius) continue;
     for (const side of ["CE", "PE"]) {
-      const activity = legActivity(row, side, context);
-      if (activity.oi != null) result[`net${side}`] += activity.oi;
-      if (activity.oi > 0) result[`positiveAdditions${side}`] += activity.oi;
-      if (activity.volume == null) result.volumeAvailable = false;
-      else result[`volume${side}`] += activity.volume;
-      const bucket = result[side][activity.type];
-      if (!bucket) continue;
-      bucket.contracts += Math.abs(activity.oi);
-      // Contract amounts matter: a tiny newly opened position must not outweigh
-      // a large category simply because its prior OI was tiny. Bounded relative
-      // growth adds context; a shared prior-OI denominator keeps sides comparable.
-      const growth = Math.min(1, Math.abs(activity.oi) / Math.max(1, activity.priorOi ?? 0));
-      bucket.weighted += Math.abs(activity.oi) * (1 + growth) / (1 + distance) / Math.max(1, priorTotal);
+      const activity = legActivity(row, side, activityCtx);
+      priorTotal += Math.max(0, activity.priorOi ?? 0);
+      entries.push({ side, distance, activity });
     }
+  }
+  const denom = Math.max(1, priorTotal);
+  for (const { side, distance, activity } of entries) {
+    if (activity.oi != null) result[`net${side}`] += activity.oi;
+    if (activity.oi > 0) result[`positiveAdditions${side}`] += activity.oi;
+    if (activity.volume == null) result.volumeAvailable = false;
+    else result[`volume${side}`] += activity.volume;
+    const bucket = result[side][activity.type];
+    if (!bucket) continue;
+    bucket.contracts += Math.abs(activity.oi);
+    // Contract amounts matter: a tiny newly opened position must not outweigh
+    // a large category simply because its prior OI was tiny. Bounded relative
+    // growth adds context; a shared prior-OI denominator keeps sides comparable.
+    const growth = Math.min(1, Math.abs(activity.oi) / Math.max(1, activity.priorOi ?? 0));
+    bucket.weighted += Math.abs(activity.oi) * (1 + growth) / (1 + distance) / denom;
   }
   const w = (side, type) => result[side][type].weighted;
   result.bullish = w("CE", "Long Build-up") + w("CE", "Short Covering") + w("PE", "Short Build-up") + w("PE", "Long Unwinding");

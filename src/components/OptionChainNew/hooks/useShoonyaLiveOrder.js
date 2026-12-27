@@ -109,6 +109,7 @@ export function useShoonyaLiveOrder({
       ltp: selection.ltp,
       ask: selection.ask,
       estDelta: selection.estDelta,
+      signalPlan: !activeBreakout ? sig?.tradePlan ?? null : null,
       now,
     });
 

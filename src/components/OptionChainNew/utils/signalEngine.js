@@ -5,7 +5,7 @@
 //                      above both EMAs = CALL only).
 //   - 1-minute chart:  Cross-and-return entry pattern on completed candles.
 //   - Execution rules: Option liquidity, bid-ask spread, active expiry,
-//                      pullback swing SL, and 1:2 minimum risk-to-reward.
+//                      pullback swing SL, and 1:1.5 minimum risk-to-reward.
 // ═══════════════════════════════════════════════════════════════
 import { ema } from "../../../engine/indicators/ema.js";
 import { aggregateActivity, nearestLevels, wallState } from "./analysis.js";
@@ -58,26 +58,27 @@ const MAX_CANDLE_AGE_MS = 3 * 60_000; // 3 minutes max lag on latest 1m trigger 
 const MIN_ROUND_TRIP_COST = 2; // ₹/unit floor for brokerage, STT, GST, fees & slippage
 const ROUND_TRIP_COST_PCT = 0.01; // 1% of option ask price
 
+const IST_DAY_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+const IST_TIME_FMT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
 function isExpiryAfternoon(expiry, now = Date.now(), isCommodity = false) {
   if (!expiry) return false;
   const closeTime = isCommodity ? "23:30:00" : "15:30:00";
   const expiryTs = marketTimestamp(`${expiry} ${closeTime}`);
   if (!Number.isFinite(expiryTs) || !Number.isFinite(now)) return false;
-  const dayFmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  if (dayFmt.format(expiryTs) !== dayFmt.format(now)) return false;
-  const timeFmt = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Kolkata",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  if (IST_DAY_FMT.format(expiryTs) !== IST_DAY_FMT.format(now)) return false;
   const cutoff = isCommodity ? "22:00" : "14:00";
-  return timeFmt.format(now) >= cutoff;
+  return IST_TIME_FMT.format(now) >= cutoff;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────
@@ -615,7 +616,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
 
   const isCommodity = Boolean(context.isCommodity);
   const minVolume = isCommodity ? 50 : 1000;
-  const quoteFresh = context.timestamp == null || isFresh(context.timestamp, now);
+  const quoteFresh = isFresh(context.timestamp, now);
   const expiryAfternoonBlocked =
     isExpiryAfternoon(atmRow?.CE?.expiryDate, now, isCommodity) ||
     isExpiryAfternoon(atmRow?.PE?.expiryDate, now, isCommodity);
@@ -778,11 +779,14 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     const conflictNote = oiConflict
       ? " (Warning: inferred option-chain flow conflicts.)"
       : "";
+    const tsNote = context.timestampSource === "local"
+      ? " (Note: tick used local receipt time.)"
+      : "";
     const modeTag = isScalp ? "scalp" : "trend";
     reason =
       rawSignal === "BUY CALL"
-        ? `EMA 9/15 ${trendLabel} bullish ${modeTag} + 1m ${entry1m.entryType === "EMA_TOUCH" ? "touch-and-reject" : "cross-and-return"} confirmed. SL ${entry1m.pullbackSwing}.${conflictNote}`
-        : `EMA 9/15 ${trendLabel} bearish ${modeTag} + 1m ${entry1m.entryType === "EMA_TOUCH" ? "touch-and-reject" : "cross-and-return"} confirmed. SL ${entry1m.pullbackSwing}.${conflictNote}`;
+        ? `EMA 9/15 ${trendLabel} bullish ${modeTag} + 1m ${entry1m.entryType === "EMA_TOUCH" ? "touch-and-reject" : "cross-and-return"} confirmed. SL ${entry1m.pullbackSwing}.${conflictNote}${tsNote}`
+        : `EMA 9/15 ${trendLabel} bearish ${modeTag} + 1m ${entry1m.entryType === "EMA_TOUCH" ? "touch-and-reject" : "cross-and-return"} confirmed. SL ${entry1m.pullbackSwing}.${conflictNote}${tsNote}`;
   }
 
   const signal =
@@ -836,6 +840,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     topResistance: resistance,
     distToRes,
     distToSup,
+    timestampSource: context.timestampSource ?? null,
     emaStrategy: {
       mode: isScalp ? "scalp" : "intraday",
       trendIntervalMinutes,

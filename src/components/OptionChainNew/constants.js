@@ -38,6 +38,29 @@ export const THRESHOLDS = Object.freeze({
 });
 
 // ═══════════════════════════════════════════════════════════════
+// DEFAULT NOISE THRESHOLDS  (per instrument class)
+// Used by UI/derived analytics so tiny ticks (+0.05 LTP, +1 OI)
+// are not classified as directional buildup. Pure primitives in
+// utils/analysis.js still default to 0 when called without context.
+// ═══════════════════════════════════════════════════════════════
+export const DEFAULT_NOISE_THRESHOLDS = Object.freeze({
+  index:     Object.freeze({ priceNoise: 0.25, oiNoise: 500 }),
+  stock:     Object.freeze({ priceNoise: 0.15, oiNoise: 200 }),
+  commodity: Object.freeze({ priceNoise: 0.50, oiNoise: 25 }),
+});
+
+/**
+ * Resolve calibrated noise thresholds for an instrument class.
+ * @param {{ isIndex?: boolean, isCommodity?: boolean }} [opts]
+ * @returns {{ priceNoise: number, oiNoise: number }}
+ */
+export function resolveNoiseThresholds({ isIndex = false, isCommodity = false } = {}) {
+  if (isCommodity) return DEFAULT_NOISE_THRESHOLDS.commodity;
+  if (isIndex) return DEFAULT_NOISE_THRESHOLDS.index;
+  return DEFAULT_NOISE_THRESHOLDS.stock;
+}
+
+// ═══════════════════════════════════════════════════════════════
 // AUTO-REFRESH INTERVAL
 // ═══════════════════════════════════════════════════════════════
 export const REFRESH_MS = 30_000;

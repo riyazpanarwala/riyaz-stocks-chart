@@ -3,6 +3,7 @@
 // Pure functions — no React, no side-effects.
 // ═══════════════════════════════════════════════════════════════
 import { classifyChange, numeric, ratio, sumMetric } from "./analysis.js";
+import { calcMaxPainCurve, calcMaxPainCurveFull } from "./maxPainPcrEngine.js";
 import { EMPTY_OPTION_LEG } from "../constants.js";
 
 // ─── Types (JSDoc) ────────────────────────────────────────────
@@ -163,20 +164,7 @@ export function calcPCR(rows) {
  * @returns {number}
  */
 export function calcMaxPainFull(fullOI) {
-  const ce = sumMetric(fullOI, r => r.c), pe = sumMetric(fullOI, r => r.p);
-  if (ce == null || pe == null || ce + pe === 0) return 0;
-  let minLoss = Infinity;
-  let maxPainStrike = fullOI[0].s;
-
-  for (const target of fullOI) {
-    let loss = 0;
-    for (const r of fullOI) {
-      if (target.s > r.s) loss += (target.s - r.s) * r.c;
-      if (target.s < r.s) loss += (r.s - target.s) * r.p;
-    }
-    if (loss < minLoss) { minLoss = loss; maxPainStrike = Number(target.s); }
-  }
-  return maxPainStrike;
+  return calcMaxPainCurveFull(fullOI).maxPainStrike;
 }
 
 /**
@@ -185,22 +173,7 @@ export function calcMaxPainFull(fullOI) {
  * @returns {number}
  */
 export function calcMaxPain(rows) {
-  const ce = sumMetric(rows, r => r.CE?.openInterest), pe = sumMetric(rows, r => r.PE?.openInterest);
-  if (ce == null || pe == null || ce + pe === 0) return 0;
-  let minLoss = Infinity;
-  let maxPainStrike = rows[0].strikePrice;
-
-  for (const target of rows) {
-    let loss = 0;
-    for (const r of rows) {
-      if (target.strikePrice > r.strikePrice)
-        loss += (target.strikePrice - r.strikePrice) * r.CE.openInterest;
-      if (target.strikePrice < r.strikePrice)
-        loss += (r.strikePrice - target.strikePrice) * r.PE.openInterest;
-    }
-    if (loss < minLoss) { minLoss = loss; maxPainStrike = target.strikePrice; }
-  }
-  return maxPainStrike;
+  return calcMaxPainCurve(rows).maxPainStrike;
 }
 
 // ─── Nearest ATM ──────────────────────────────────────────────

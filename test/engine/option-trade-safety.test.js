@@ -69,14 +69,16 @@ test("Main entry rejects missing confirmation, closed market, expired contract a
   const opens = [...c1m.slice(0, -1).map((c, i) => (i === 0 ? c - 1 : c1m[i - 1])), 24514];
   const lows = c1m.map((c, i) => (i === 21 ? 24500 : c - 2));
   const candles1m = makeSeries(c1m, 1, opens, lows);
-  const emaContext = { ...context, candles15m, candles1m };
-  assert.equal(generateSignal(rows, 24500, 2, 24538, emaContext).rawSignal, "BUY CALL");
+  const testRows = rows.map((r) => (r.strikePrice === 24600 ? { ...r, strikePrice: 24650 } : r));
+  const testPrevRows = context.prevRows.map((r) => (r.strikePrice === 24600 ? { ...r, strikePrice: 24650 } : r));
+  const emaContext = { ...context, prevRows: testPrevRows, candles15m, candles1m };
+  assert.equal(generateSignal(testRows, 24500, 2, 24538, emaContext).rawSignal, "BUY CALL");
   for (const change of [{ marketOpen: false }, { candles15m: [] }, { candles1m: [] }]) {
-    assert.equal(generateSignal(rows, 24500, 2, 24538, { ...emaContext, ...change }).rawSignal, "NO TRADE");
+    assert.equal(generateSignal(testRows, 24500, 2, 24538, { ...emaContext, ...change }).rawSignal, "NO TRADE");
   }
-  const expired = rows.map((r) => ({ ...r, CE: { ...r.CE, expiryDate: "08-Oct-2026" }, PE: { ...r.PE, expiryDate: "08-Oct-2026" } }));
+  const expired = testRows.map((r) => ({ ...r, CE: { ...r.CE, expiryDate: "08-Oct-2026" }, PE: { ...r.PE, expiryDate: "08-Oct-2026" } }));
   assert.equal(generateSignal(expired, 24500, 2, 24538, emaContext).rawSignal, "NO TRADE");
-  const illiquid = rows.map((r) => ({ ...r, CE: { ...r.CE, totalTradedVolume: 0 }, PE: { ...r.PE, totalTradedVolume: 0 } }));
+  const illiquid = testRows.map((r) => ({ ...r, CE: { ...r.CE, totalTradedVolume: 0 }, PE: { ...r.PE, totalTradedVolume: 0 } }));
   assert.equal(generateSignal(illiquid, 24500, 2, 24538, emaContext).rawSignal, "NO TRADE");
 });
 

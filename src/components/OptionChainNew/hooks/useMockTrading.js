@@ -117,6 +117,7 @@ export function useMockTrading({
       estDelta,
       maxOptRiskPct,
       spotStopOverride,
+      signalPlan: !activeBreakout ? sig?.tradePlan ?? null : null,
       now,
     });
 

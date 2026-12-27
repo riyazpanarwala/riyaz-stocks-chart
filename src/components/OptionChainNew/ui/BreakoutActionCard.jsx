@@ -94,6 +94,7 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
         ltp,
         ask: quote.ask ?? 0,
         estDelta,
+        signalPlan: !activeBreakout ? sig?.tradePlan ?? null : null,
       });
       try {
         if (next) sessionStorage.setItem(storageKey, JSON.stringify(next));
@@ -113,6 +114,7 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
         ltp,
         ask: quote.ask ?? 0,
         estDelta,
+        signalPlan: !activeBreakout ? sig?.tradePlan ?? null : null,
       })
     : null;
 

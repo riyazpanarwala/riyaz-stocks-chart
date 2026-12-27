@@ -21,8 +21,10 @@ test("resolveLockedPlan locks entry, stop, and targets and keeps them constant a
   assert.equal(initial.spotStop, 84980);
   assert.equal(initial.spotTgt1, 84662);
   assert.equal(initial.spotTgt2, 84573);
-  assert.equal(initial.optStop, 409);
-  assert.equal(initial.optTgt1, 647);
+  assert.equal(initial.estDelta, 0.5);
+  assert.equal(initial.optStop, 440);
+  assert.equal(initial.optTgt1, 600);
+  assert.equal(initial.source, "breakoutPlan");
 
   // Subsequent live tick with moved spot and ltp must preserve the locked plan unchanged
   const nextTick = resolveLockedPlan(initial, {
@@ -39,7 +41,7 @@ test("resolveLockedPlan locks entry, stop, and targets and keeps them constant a
   assert.strictEqual(nextTick, initial);
   assert.equal(nextTick.entryOptionPrice, 504);
   assert.equal(nextTick.spotTgt1, 84662);
-  assert.equal(nextTick.optTgt1, 647);
+  assert.equal(nextTick.optTgt1, 600);
 });
 
 test("resolveLockedPlan clears when signal disappears and locks fresh levels on a new signal", () => {
@@ -151,4 +153,39 @@ test("buildBreakoutPlan enforces minimum 12% option risk buffer on high-premium 
   assert.equal(plan.spotRisk, 125);
   assert.ok(plan.entryOptionPrice - plan.optStop >= 69, `Expected >= 69 pts SL buffer, got ${plan.entryOptionPrice - plan.optStop}`);
   assert.ok(plan.optTgt1 - plan.entryOptionPrice >= 100);
+});
+
+test("buildBreakoutPlan preserves validated signalPlan levels verbatim when provided", () => {
+  const signalPlan = {
+    side: "CE",
+    entryPrice: 120.5,
+    entrySpot: 24538,
+    invalidationSpot: 24500,
+    targetSpot: 24645,
+    target2Spot: 24745,
+    stopLoss: 101.2,
+    target1: 175.4,
+    target2: 226.4,
+    delta: 0.51,
+    roundTripCost: 2,
+    riskRewardRatio: 2.48,
+    eligible: true,
+  };
+  const plan = buildBreakoutPlan({
+    signalKey: "NIFTY|13-Oct-2026|CE|24550",
+    isBull: true,
+    spot: 24538,
+    pitch: 50,
+    ltp: 119,
+    ask: 120.5,
+    signalPlan,
+  });
+  assert.equal(plan.source, "signalPlan");
+  assert.equal(plan.entryOptionPrice, 120.5);
+  assert.equal(plan.spotStop, 24500);
+  assert.equal(plan.spotTgt1, 24645);
+  assert.equal(plan.optStop, 101);
+  assert.equal(plan.optTgt1, 175);
+  assert.equal(plan.riskRewardRatio, 2.48);
+  assert.equal(plan.eligible, true);
 });

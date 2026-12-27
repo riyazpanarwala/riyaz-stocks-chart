@@ -10,9 +10,9 @@ import {
   parseNSEExpiry,
 } from "../utils/parsers.js";
 import { generateSignal } from "../utils/signalEngine.js";
-import { beforeEntryCutoff } from "../utils/tradeRules.js";
+import { beforeEntryCutoff, marketTimestamp } from "../utils/tradeRules.js";
 import { calcATMStraddle } from "../utils/greeksEngine.js";
-import { NORMAL_RANGE, SCALP_RANGE } from "../constants.js";
+import { NORMAL_RANGE, SCALP_RANGE, resolveNoiseThresholds } from "../constants.js";
 
 const SIGNAL_HOLD_MS = 60_000;
 
@@ -104,14 +104,20 @@ export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = f
     [prevRows, atm, range],
   );
 
+  const noiseThresholds = useMemo(
+    () => resolveNoiseThresholds({ isIndex, isCommodity }),
+    [isIndex, isCommodity],
+  );
+
   // ── Top-level signal (with 60s hysteresis latch to prevent tick flicker) ──
   const rawSig = useMemo(
     () => (rows.length ? generateSignal(rows, atm, pcr, underlyingValue, {
       prevRows: prevRawData?.expiry === rawData?.expiry ? prevRows : [],
       prevSpot: prevRawData?.underlyingValue, expiry: activeExpiry, prevExpiry: isIndex ? prevRawData?.expiry : activeExpiry,
-      timestamp: rawData?.timestamp, prevTimestamp: prevRawData?.timestamp, candles, candles5m, candles15m, candles1m, mode: signalMode, symbol, marketOpen, now, intervalMinutes: signalInterval, isCommodity,
+      timestamp: rawData?.timestamp, prevTimestamp: prevRawData?.timestamp, timestampSource: rawData?.timestampSource ?? null, candles, candles5m, candles15m, candles1m, mode: signalMode, symbol, marketOpen, now, intervalMinutes: signalInterval, isCommodity,
+      ...noiseThresholds,
     }) : null),
-    [rows, atm, pcr, underlyingValue, prevRows, rawData, prevRawData, activeExpiry, isIndex, isCommodity, symbol, candles, candles5m, candles15m, candles1m, signalMode, marketOpen, now, signalInterval],
+    [rows, atm, pcr, underlyingValue, prevRows, rawData, prevRawData, activeExpiry, isIndex, isCommodity, symbol, candles, candles5m, candles15m, candles1m, signalMode, marketOpen, now, signalInterval, noiseThresholds],
   );
 
   const chainKey = `${activeExpiry || ""}:${signalInterval}:${signalMode}:${isCommodity}`;
@@ -182,12 +188,15 @@ export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = f
   // ── Time to Expiry (years) ────────────────────────────────
   const tYears = useMemo(() => {
     if (!activeExpiry) return 7 / 365;
-    const expiryMs = parseNSEExpiry(activeExpiry);
+    const closeTime = isCommodity ? "23:30:00" : "15:30:00";
+    const istExpiryMs = marketTimestamp(`${activeExpiry} ${closeTime}`);
+    const expiryMs = Number.isFinite(istExpiryMs) ? istExpiryMs : parseNSEExpiry(activeExpiry);
     if (!Number.isFinite(expiryMs)) return 7 / 365;
-    const diffMs = expiryMs - Date.now();
+    const nowMs = Number.isFinite(now) ? now : Date.now();
+    const diffMs = expiryMs - nowMs;
     const days = Math.max(0.1, diffMs / (1000 * 60 * 60 * 24));
     return days / 365;
-  }, [activeExpiry]);
+  }, [activeExpiry, isCommodity, now]);
 
   // ── ATM Straddle & Expected Move ───────────────────────────
   const straddleInfo = useMemo(() => {

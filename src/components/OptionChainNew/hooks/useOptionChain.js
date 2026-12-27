@@ -172,10 +172,16 @@ export function useOptionChain(instrument, selectedExpiry = null) {
 
     const next = cloneChainSnapshot(current);
     let hasChanges = false;
+    let maxExchangeTime = null;
     const rows = next.fullData || next.displayData || [];
     const fullOI = next.fullOI || [];
 
     for (const tick of ticks) {
+      if (tick.exchangeTime != null && Number.isFinite(tick.exchangeTime)) {
+        if (maxExchangeTime == null || tick.exchangeTime > maxExchangeTime) {
+          maxExchangeTime = tick.exchangeTime;
+        }
+      }
       // 1. Check if tick is for underlying spot
       if (next.spotKey && `${tick.exchange}|${tick.token}` === next.spotKey) {
         if (tick.ltp != null && tick.ltp > 0 && next.underlyingValue !== tick.ltp) {
@@ -232,7 +238,8 @@ export function useOptionChain(instrument, selectedExpiry = null) {
         setPrevRawData(snapshotHistoryRef.current[0].data);
       }
 
-      next.timestamp = new Date(nowMs).toISOString();
+      next.timestamp = new Date(maxExchangeTime ?? nowMs).toISOString();
+      next.timestampSource = maxExchangeTime != null ? "exchange" : "local";
       next.displayData = [...rows];
       next.fullData = next.fullData ? [...next.fullData] : next.fullData;
       next.fullOI = [...fullOI];

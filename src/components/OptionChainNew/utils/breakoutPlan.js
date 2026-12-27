@@ -1,6 +1,6 @@
 // Pure helper functions for locking BreakoutActionCard entry, stop, and target levels
 // when a signal triggers so they remain constant while the signal is active.
-import { liquidQuote } from "./tradeRules.js";
+import { buildPositionPlan, liquidQuote } from "./tradeRules.js";
 
 export const DEFAULT_MAX_CAPITAL_PER_LOT = 10_000;
 
@@ -76,11 +76,37 @@ export function buildBreakoutPlan({
   pitch,
   ltp = 0,
   ask = 0,
-  estDelta = 0.75,
+  estDelta = 0.5,
   maxOptRiskPct = 0.20,
   spotStopOverride = null,
+  signalPlan = null,
+  roundTripCost = 0,
   now = Date.now(),
 }) {
+  // Single source of truth: when the signal engine already validated a plan
+  // (Black-Scholes delta, OI walls, and round-trip costs), lock those exact levels.
+  if (signalPlan && signalPlan.entryPrice > 0 && signalPlan.stopLoss > 0 && signalPlan.target1 > 0) {
+    const spotRisk = Math.max(1, Math.round(Math.abs(signalPlan.entrySpot - signalPlan.invalidationSpot)));
+    return {
+      key: signalKey,
+      entrySpot: signalPlan.entrySpot,
+      entryOptionPrice: signalPlan.entryPrice,
+      spotRisk,
+      spotStop: Math.round(signalPlan.invalidationSpot),
+      spotTgt1: Math.round(signalPlan.targetSpot),
+      spotTgt2: Math.round(signalPlan.target2Spot ?? signalPlan.targetSpot),
+      optStop: Math.max(1, Math.round(signalPlan.stopLoss)),
+      optTgt1: Math.round(signalPlan.target1),
+      optTgt2: Math.round(signalPlan.target2 ?? signalPlan.target1),
+      estDelta: signalPlan.delta ?? estDelta,
+      riskRewardRatio: signalPlan.riskRewardRatio ?? null,
+      roundTripCost: signalPlan.roundTripCost ?? roundTripCost,
+      eligible: signalPlan.eligible ?? false,
+      source: "signalPlan",
+      lockedAt: now,
+    };
+  }
+
   const entryOptionPrice = ask > 0 ? ask : (ltp > 0 ? ltp : 0);
   // Scale spot risk with both strike pitch and underlying level (~0.15% of spot),
   // but honor a tighter structure SL override (e.g. EMA pullbackSwing) when valid.
@@ -104,9 +130,26 @@ export function buildBreakoutPlan({
     : Infinity;
   const rawOptRisk = Math.max(spotRisk * estDelta, minOptRisk);
   const optRisk = Math.max(1, Math.round(Math.min(rawOptRisk, maxOptRisk)));
-  const optStop = Math.max(1, Math.round(entryOptionPrice - optRisk));
-  const optTgt1 = Math.round(entryOptionPrice + optRisk * 1.5);
-  const optTgt2 = Math.round(entryOptionPrice + optRisk * 2.2);
+
+  // Route SL/target/R:R calculation through tradeRules.buildPositionPlan so
+  // breakout plans and signal plans share the same risk/reward formula.
+  const effectiveDelta = spotRisk > 0 ? Math.min(1, Math.max(0.01, optRisk / spotRisk)) : estDelta;
+  const positionPlan = entryOptionPrice > 0 && spotRisk > 0
+    ? buildPositionPlan({
+        side: isBull ? "CE" : "PE",
+        entryPrice: entryOptionPrice,
+        spot,
+        invalidationSpot: spotStop,
+        targetSpot: spotTgt1,
+        target2Spot: spotTgt2,
+        delta: effectiveDelta,
+        roundTripCost,
+      })
+    : null;
+
+  const optStop = positionPlan ? Math.max(1, Math.round(positionPlan.stopLoss)) : Math.max(1, Math.round(entryOptionPrice - optRisk));
+  const optTgt1 = positionPlan ? Math.round(positionPlan.target1) : Math.round(entryOptionPrice + optRisk * 1.5);
+  const optTgt2 = positionPlan ? Math.round(positionPlan.target2) : Math.round(entryOptionPrice + optRisk * 2.2);
 
   return {
     key: signalKey,
@@ -120,6 +163,10 @@ export function buildBreakoutPlan({
     optTgt1,
     optTgt2,
     estDelta,
+    riskRewardRatio: positionPlan?.riskRewardRatio ?? null,
+    roundTripCost,
+    eligible: positionPlan?.eligible ?? false,
+    source: "breakoutPlan",
     lockedAt: now,
   };
 }

@@ -135,6 +135,8 @@ class ShoonyaStreamManager extends EventEmitter {
               bid: data.bp1 != null ? parseFloat(data.bp1) : undefined,
               ask: data.sp1 != null ? parseFloat(data.sp1) : undefined,
               time: data.ft ? Number(data.ft) * 1000 : Date.now(),
+              exchangeTime: data.ft ? Number(data.ft) * 1000 : null,
+              timestampSource: data.ft ? "exchange" : "local",
               percentChange: data.pc != null ? parseFloat(data.pc) : undefined,
               raw: data,
             };
