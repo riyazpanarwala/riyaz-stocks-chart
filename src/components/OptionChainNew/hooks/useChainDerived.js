@@ -114,7 +114,7 @@ export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = f
     () => (rows.length ? generateSignal(rows, atm, pcr, underlyingValue, {
       prevRows: prevRawData?.expiry === rawData?.expiry ? prevRows : [],
       prevSpot: prevRawData?.underlyingValue, expiry: activeExpiry, prevExpiry: isIndex ? prevRawData?.expiry : activeExpiry,
-      timestamp: rawData?.timestamp, prevTimestamp: prevRawData?.timestamp, timestampSource: rawData?.timestampSource ?? null, candles, candles5m, candles15m, candles1m, mode: signalMode, symbol, marketOpen, now, intervalMinutes: signalInterval, isCommodity,
+      timestamp: rawData?.timestamp, prevTimestamp: prevRawData?.timestamp, timestampSource: rawData?.timestampSource ?? null, candles, candles5m, candles15m, candles1m, mode: signalMode, symbol, marketOpen, now, intervalMinutes: signalInterval, isIndex, isCommodity,
       ...noiseThresholds,
     }) : null),
     [rows, atm, pcr, underlyingValue, prevRows, rawData, prevRawData, activeExpiry, isIndex, isCommodity, symbol, candles, candles5m, candles15m, candles1m, signalMode, marketOpen, now, signalInterval, noiseThresholds],

@@ -255,7 +255,7 @@ export default function App({ initialSymbol = null }) {
   useEffect(() => {
     if (!sig || (sig.rawSignal !== "BUY CALL" && sig.rawSignal !== "BUY PUT")) return;
     if (!sig.contract || !sig.tradePlan) return;
-    const triggerCandleTs = sig.emaStrategy?.entry1m?.triggerCandleTs ?? null;
+    const triggerCandleTs = sig.emaStrategy?.entry1m?.triggerCandleTs ?? sig.reversalStrategy?.triggerCandleTs ?? null;
     const key = `${instrument?.symbol}:${activeExpiry}:${sig.contract.side}:${sig.contract.strike}:${triggerCandleTs ?? "na"}`;
     if (key === lastTelegramSignalRef.current) return;
     lastTelegramSignalRef.current = key;
@@ -376,17 +376,19 @@ export default function App({ initialSymbol = null }) {
               })}
             </div>
 
-            {/* Strategy Mode Toggle: Intraday (15m) vs Scalp (5m) */}
+            {/* Strategy Mode Toggle: Intraday (15m) vs Scalp (5m) vs Reversal (5m) */}
             <div
-              title="Strategy mode: Intraday uses 15m trend + OI wall targets; Scalp uses 5m trend + quick spot targets (NIFTY 25 pts, SENSEX 75 pts)"
+              title="Strategy mode: Intraday uses 15m trend + OI wall targets; Scalp uses 5m trend + quick spot targets; Reversal uses 5m sweep & reclaim at OI support/resistance (min 1:2.0 R:R)"
               style={{
                 display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
-                border: `1px solid ${signalMode === "scalp" ? C.yellow : C.border}`, borderRadius: 7, padding: 2, background: C.surface,
+                border: `1px solid ${signalMode === "scalp" ? C.yellow : signalMode === "reversal" ? C.purple : C.border}`,
+                borderRadius: 7, padding: 2, background: C.surface,
               }}
             >
               {[
-                { id: "intraday", label: "Intraday 15m" },
-                { id: "scalp", label: "Scalp 5m" },
+                { id: "intraday", label: "Intraday 15m", activeBg: "#14253d", activeColor: C.blue },
+                { id: "scalp", label: "Scalp 5m", activeBg: "#2e240b", activeColor: C.yellow },
+                { id: "reversal", label: "Reversal 5m", activeBg: "#231433", activeColor: C.purple },
               ].map((m) => {
                 const active = signalMode === m.id;
                 return (
@@ -396,8 +398,8 @@ export default function App({ initialSymbol = null }) {
                     onClick={() => setSignalMode(m.id)}
                     style={{
                       border: 0, borderRadius: 5, padding: "5px 8px", cursor: "pointer",
-                      background: active ? (m.id === "scalp" ? "#2e240b" : "#14253d") : "transparent",
-                      color: active ? (m.id === "scalp" ? C.yellow : C.blue) : C.muted,
+                      background: active ? m.activeBg : "transparent",
+                      color: active ? m.activeColor : C.muted,
                       fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: active ? 700 : 500,
                     }}
                   >

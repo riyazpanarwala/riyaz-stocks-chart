@@ -98,6 +98,47 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
           </span>
         </div>
       )}
+      {sig.reversalStrategy && (
+        <div style={{
+          width: "100%", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center",
+          fontSize: 10, padding: "6px 8px", borderRadius: 6,
+          background: "rgba(192,132,252,0.08)", border: `1px solid ${C.purple}44`,
+        }}>
+          <span style={{ fontWeight: 700, color: C.purple }}>
+            5m Reversal: {sig.reversalStrategy.stage}
+          </span>
+          {sig.reversalStrategy.level != null && (
+            <span style={{ color: C.muted }}>
+              Swept: <b style={{ color: C.text }}>{sig.reversalStrategy.level}</b>
+            </span>
+          )}
+          {sig.reversalStrategy.bosConfirmed && (
+            <span style={{ color: C.green, fontWeight: 700 }}>BOS ✓</span>
+          )}
+          {sig.tradePlan ? (
+            <span style={{ color: C.green }}>
+              SL: <b>{sig.tradePlan.invalidationSpot}</b> · T1: <b>{sig.tradePlan.targetSpot}</b> · R:R <b>1:{sig.tradePlan.riskRewardRatio}</b>
+              {" · "}Δ <b>{sig.tradePlan.delta}</b>
+              {" · "}Fees <b>₹{sig.tradePlan.roundTripCost}</b>
+              {sig.tradePlan.maxHoldTheta != null && (
+                <> · 40m θ <b style={{ color: C.yellow }}>-₹{sig.tradePlan.maxHoldTheta}</b></>
+              )}
+            </span>
+          ) : sig.reversalStrategy.swingInvalidation != null && (
+            <span style={{ color: C.yellow }}>
+              Sweep SL: <b>{sig.reversalStrategy.swingInvalidation}</b> (min 1:{sig.reversalStrategy.minRiskReward} net R:R)
+            </span>
+          )}
+          <span
+            title={sig.reversalStrategy.checklist.map((c) => `${c.passed ? "✓" : "✕"} ${c.label}`).join("\n")}
+            style={{ color: C.muted, marginLeft: "auto", cursor: "help" }}
+          >
+            Checklist: <b style={{ color: sig.reversalStrategy.checklist.every((c) => c.passed) ? C.green : C.text }}>
+              {sig.reversalStrategy.checklist.filter((c) => c.passed).length}/{sig.reversalStrategy.checklist.length}
+            </b>
+          </span>
+        </div>
+      )}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
         {[
           { l: "Current Price",     v: spot?.toFixed(1),            c: C.text   },

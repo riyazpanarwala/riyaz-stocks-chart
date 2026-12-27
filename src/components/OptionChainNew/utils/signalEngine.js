@@ -13,6 +13,13 @@ import { pcrLabel } from "./formatters.js";
 import { calcOptionGreeks } from "./greeksEngine.js";
 import { topResistance, topSupport, strikePitch } from "./parsers.js";
 import {
+  MIN_REVERSAL_RISK_REWARD,
+  REVERSAL_INTERVAL_MINUTES,
+  REVERSAL_MAX_CANDLE_AGE_MS,
+  evaluateReversal5m,
+  resolveReversalRiskBounds,
+} from "./reversalEngine.js";
+import {
   beforeEntryCutoff,
   buildPositionPlan,
   expiryIsActive,
@@ -586,6 +593,9 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   }
 
   const now = context.now ?? Date.now();
+  if (context.mode === "reversal") {
+    return generateReversalSignal(rows, atm, pcr, spot, context);
+  }
   const atmRow = rows.find((r) => r.strikePrice === atm);
   const pitch = strikePitch(rows, spot);
 
@@ -849,6 +859,249 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
       slowPeriod: EMA_SLOW_PERIOD,
       trend15m,
       entry1m,
+      checklist,
+      riskRewardRatio: plan?.riskRewardRatio ?? minRiskReward,
+    },
+  };
+}
+
+/**
+ * 5-minute bottom/top liquidity sweep & reclaim signal generator.
+ * Works on NIFTY, SENSEX, indices, and F&O stocks using percentage-based
+ * risk bounds and a higher 1:2.0 minimum net R:R.
+ */
+function generateReversalSignal(rows, atm, pcr, spot, context = {}) {
+  const now = context.now ?? Date.now();
+  const atmRow = rows.find((r) => r.strikePrice === atm);
+  const pitch = strikePitch(rows, spot);
+
+  const resistance = topResistance(rows, spot);
+  const support = topSupport(rows, spot);
+  const levels = nearestLevels(rows, spot);
+  const closestRes = levels.resistance;
+  const closestSup = levels.support;
+  const distToRes = closestRes != null ? closestRes - spot : null;
+  const distToSup = closestSup != null ? spot - closestSup : null;
+
+  const activityContext = { ...context, mode: "intraday" };
+  const activity = aggregateActivity(rows, atm, pitch, activityContext);
+  const levelRow = (level) => rows.find((r) => r.strikePrice === level);
+
+  const isCommodity = Boolean(context.isCommodity);
+  const isIndex = context.isIndex !== false;
+  const minVolume = context.minVolume ?? (isCommodity ? 50 : isIndex ? 1000 : 200);
+  const minRiskReward = context.minRiskReward ?? MIN_REVERSAL_RISK_REWARD;
+
+  const candles5m = context.candles5m ?? (context.intervalMinutes === 5 ? context.candles : []);
+  const reversal = evaluateReversal5m(
+    candles5m,
+    { supportLevels: support, resistanceLevels: resistance },
+    { now, intervalMinutes: REVERSAL_INTERVAL_MINUTES, ...context.reversalOptions },
+  );
+
+  const quoteFresh = isFresh(context.timestamp, now);
+  const expiryAfternoonBlocked =
+    isExpiryAfternoon(atmRow?.CE?.expiryDate, now, isCommodity) ||
+    isExpiryAfternoon(atmRow?.PE?.expiryDate, now, isCommodity);
+  const triggerCandleCloseTs = reversal.triggerCandleTs != null
+    ? marketTimestamp(reversal.triggerCandleTs) + REVERSAL_INTERVAL_MINUTES * 60_000
+    : NaN;
+  const candleFresh = !reversal.triggered || (
+    Number.isFinite(triggerCandleCloseTs) &&
+    triggerCandleCloseTs <= now + 5000 &&
+    now - triggerCandleCloseTs <= REVERSAL_MAX_CANDLE_AGE_MS
+  );
+  const marketReady =
+    context.marketOpen === true &&
+    beforeEntryCutoff(now, isCommodity) &&
+    Number.isFinite(spot) &&
+    spot > 0 &&
+    quoteFresh &&
+    !expiryAfternoonBlocked &&
+    expiryIsActive(atmRow?.CE?.expiryDate, now, isCommodity) &&
+    expiryIsActive(atmRow?.PE?.expiryDate, now, isCommodity);
+
+  const candidateSide = reversal.side;
+  const quote = candidateSide
+    ? liquidQuote(atmRow?.[candidateSide], minVolume)
+    : { valid: false, bid: NaN, ask: NaN, spreadPct: Infinity };
+
+  let plan = null;
+  let blockedByWall = null;
+  let riskBoundReason = null;
+  if (candidateSide && reversal.triggered && Number.isFinite(reversal.swingInvalidation)) {
+    const dir = candidateSide === "CE" ? 1 : -1;
+    const riskPoints = dir * (spot - reversal.swingInvalidation);
+    const { minRiskPoints, maxRiskPoints } = resolveReversalRiskBounds(spot, { isIndex, isCommodity });
+    if (riskPoints <= 0) {
+      riskBoundReason = "Current spot has already breached the sweep invalidation level.";
+    } else if (riskPoints < minRiskPoints) {
+      riskBoundReason = `Reversal stop-loss (${round(riskPoints)} pts) is too tight (< ${round(minRiskPoints)} pts) — likely 5m noise.`;
+    } else if (riskPoints > maxRiskPoints) {
+      riskBoundReason = `Reversal stop-loss (${round(riskPoints)} pts) is too wide (> ${round(maxRiskPoints)} pts) — skip chasing.`;
+    } else {
+      const walls = (candidateSide === "CE" ? resistance : support)
+        .filter((lvl) => Number.isFinite(lvl) && dir * (lvl - spot) > 0)
+        .sort((a, b) => dir * (a - b));
+      const buffer = Number.isFinite(pitch) && pitch > 0 ? pitch * 0.05 : 0;
+      const target1Spot = walls[0] != null
+        ? walls[0] - dir * buffer
+        : spot + dir * riskPoints * minRiskReward;
+      const target2Spot = walls[1] != null
+        ? walls[1] - dir * buffer
+        : spot + dir * riskPoints * (minRiskReward + 1);
+
+      const leg = atmRow?.[candidateSide];
+      const expiryMs = marketTimestamp(`${leg?.expiryDate} ${isCommodity ? "23:30:00" : "15:30:00"}`);
+      const tYears = Number.isFinite(expiryMs)
+        ? Math.max(0.0005, (expiryMs - now) / (365 * 86_400_000))
+        : 7 / 365;
+      const greeks = calcOptionGreeks({
+        spot,
+        strike: atm,
+        tYears,
+        iv: leg?.impliedVolatility || 0,
+        side: candidateSide,
+      });
+      const effectiveDelta = Number.isFinite(greeks.delta)
+        ? Math.min(0.95, Math.max(0.1, Math.abs(greeks.delta)))
+        : 0.5;
+      const sessionMinutes = isCommodity ? 14 * 60 + 30 : 375;
+      const maxHoldTheta = Number.isFinite(greeks.thetaDaily)
+        ? round(Math.abs(greeks.thetaDaily) * (40 / sessionMinutes))
+        : null;
+      const estRoundTripCost = Number.isFinite(quote.ask) && quote.ask > 0
+        ? Math.max(MIN_ROUND_TRIP_COST, round(quote.ask * ROUND_TRIP_COST_PCT))
+        : 0;
+      const candidatePlan = buildPositionPlan({
+        side: candidateSide,
+        entryPrice: quote.ask,
+        spot,
+        invalidationSpot: reversal.swingInvalidation,
+        targetSpot: target1Spot,
+        target2Spot,
+        delta: effectiveDelta,
+        roundTripCost: estRoundTripCost,
+      });
+      if (candidatePlan && candidatePlan.riskRewardRatio >= minRiskReward) {
+        plan = { ...candidatePlan, eligible: true, greeks, maxHoldTheta };
+      } else if (walls[0] != null) {
+        blockedByWall = walls[0];
+      }
+    }
+  }
+
+  const oiAgrees = reversal.direction !== 0 && activity.bias === reversal.direction;
+  const oiConflict = reversal.direction !== 0 && activity.bias === -reversal.direction;
+
+  let rawSignal = "NO TRADE";
+  if (
+    marketReady &&
+    candleFresh &&
+    reversal.triggered &&
+    quote.valid &&
+    plan?.riskRewardRatio >= minRiskReward
+  ) {
+    rawSignal = reversal.direction === 1 ? "BUY CALL" : "BUY PUT";
+  }
+
+  const side = rawSignal === "BUY CALL" ? "CE" : rawSignal === "BUY PUT" ? "PE" : null;
+  const contract = side
+    ? { strike: atm, side, expiry: atmRow?.[side]?.expiryDate, ...quote }
+    : null;
+
+  let score = 0;
+  if (reversal.triggered) score += 45;
+  if (reversal.bosConfirmed) score += 15;
+  if (oiAgrees) score += 20;
+  if (quote.valid && plan?.riskRewardRatio >= minRiskReward) score += 20;
+  const strength = Math.min(100, Math.round(score));
+  const strengthLabel = strength >= 75 ? "Strong" : strength >= 50 ? "Moderate" : "Weak";
+
+  let reason;
+  if (!marketReady) {
+    reason = !quoteFresh
+      ? "Option chain quote is stale — waiting for a fresh snapshot."
+      : expiryAfternoonBlocked
+        ? "Expiry-day afternoon cutoff reached — avoiding 0DTE theta decay."
+        : "Waiting for active market session and valid expiry.";
+  } else if (!reversal.triggered) {
+    reason = reversal.reason;
+  } else if (!candleFresh) {
+    reason = "Latest 5m reversal candle is stale (> 10m old) — waiting for fresh candles.";
+  } else if (!quote.valid) {
+    reason = `${candidateSide} option quote is illiquid or bid-ask spread exceeds 3%.`;
+  } else if (!plan) {
+    reason = riskBoundReason
+      ?? (blockedByWall != null
+        ? `Opposing OI wall at ${blockedByWall} leaves less than 1:${minRiskReward} reversal risk-to-reward.`
+        : `No valid sweep stop-loss or 1:${minRiskReward} risk-to-reward.`);
+  } else {
+    const conflictNote = oiConflict
+      ? " (Warning: inferred option-chain flow still opposes reversal.)"
+      : oiAgrees
+        ? " (Option-chain flow agrees.)"
+        : "";
+    const tsNote = context.timestampSource === "local"
+      ? " (Note: tick used local receipt time.)"
+      : "";
+    reason = `${reversal.reason} SL ${reversal.swingInvalidation}.${conflictNote}${tsNote}`;
+  }
+
+  const signal =
+    rawSignal === "BUY CALL"
+      ? "REVERSAL BUY CALL (CE) — 5m Sweep Reclaim"
+      : rawSignal === "BUY PUT"
+        ? "REVERSAL BUY PUT (PE) — 5m Sweep Rejection"
+        : reversal.stage === "WAITING_CONFIRMATION"
+          ? `BOTTOM/TOP WATCH (${reversal.side === "CE" ? "CALL" : "PUT"}) — Awaiting 5m Close`
+          : "WAIT — No 5m reversal setup";
+
+  const checklist = [
+    { id: "sweepReclaim", label: "5m sweep & reclaim at support/resistance", passed: reversal.triggered },
+    { id: "bodyConviction", label: "5m close has directional body (>= 45%)", passed: reversal.triggered },
+    { id: "bos", label: "5m structure break beyond previous bar", passed: reversal.bosConfirmed },
+    { id: "oiNoConflict", label: "Option-chain flow does not oppose reversal", passed: !oiConflict },
+    { id: "slTarget", label: `Tight sweep SL & 1:${minRiskReward} net target`, passed: Boolean(plan) },
+    { id: "liquidity", label: "Option quote liquid (spread ≤ 3%)", passed: quote.valid },
+  ];
+
+  const oiChangeBiasLabel =
+    activity.bias === 1
+      ? "Inferred bullish positioning"
+      : activity.bias === -1
+        ? "Inferred bearish positioning"
+        : "Mixed activity";
+
+  return {
+    signal,
+    rawSignal,
+    strength,
+    strengthLabel,
+    reason,
+    confirmed: rawSignal !== "NO TRADE",
+    reversalSignal: rawSignal,
+    contract,
+    tradePlan: side ? plan : null,
+    pcr: Number.isFinite(pcr) ? pcr.toFixed(2) : "—",
+    pcrBias: pcrLabel(pcr),
+    oiChangeBias: oiChangeBiasLabel,
+    activity,
+    nearestSupport: closestSup,
+    nearestResistance: closestRes,
+    supportState: wallState(levelRow(closestSup), "PE", activityContext),
+    resistanceState: wallState(levelRow(closestRes), "CE", activityContext),
+    topSupport: support,
+    topResistance: resistance,
+    distToRes,
+    distToSup,
+    timestampSource: context.timestampSource ?? null,
+    emaStrategy: null,
+    reversalStrategy: {
+      mode: "reversal",
+      intervalMinutes: REVERSAL_INTERVAL_MINUTES,
+      minRiskReward,
+      ...reversal,
       checklist,
       riskRewardRatio: plan?.riskRewardRatio ?? minRiskReward,
     },
