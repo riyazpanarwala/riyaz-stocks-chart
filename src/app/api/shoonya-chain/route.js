@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { buildShoonyaBody } from "../../../lib/server/shoonyaHttp.js";
+import { appendOiSnapshot } from "../../../lib/server/oiHistoryLogger.js";
 
 export const runtime = "nodejs";
 
@@ -342,22 +343,34 @@ export async function GET(request) {
       pVol: r.PE.totalTradedVolume || 0,
     }));
 
+    const payload = {
+      ok: true,
+      source: "shoonya",
+      timestamp: new Date().toISOString(),
+      expiry: targetExpiry,
+      expiries: availableExpiries,
+      underlyingValue,
+      displayData: rows,
+      fullData: rows,
+      fullOI,
+      tokenMap,
+      tokenKeys,
+      spotKey,
+      exchange: exch,
+    };
+
+    // Non-blocking local JSONL snapshot capture for future OI backtesting
+    void appendOiSnapshot({
+      symbol: cleanSymbol,
+      expiry: targetExpiry,
+      source: "shoonya",
+      timestamp: payload.timestamp,
+      spot: underlyingValue,
+      rows,
+    });
+
     return NextResponse.json(
-      {
-        ok: true,
-        source: "shoonya",
-        timestamp: new Date().toISOString(),
-        expiry: targetExpiry,
-        expiries: availableExpiries,
-        underlyingValue,
-        displayData: rows,
-        fullData: rows,
-        fullOI,
-        tokenMap,
-        tokenKeys,
-        spotKey,
-        exchange: exch,
-      },
+      payload,
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
