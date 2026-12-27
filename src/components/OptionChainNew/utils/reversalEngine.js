@@ -14,6 +14,16 @@ export const REVERSAL_INTERVAL_MINUTES = 5;
 export const MIN_REVERSAL_RISK_REWARD = 2.0;
 export const REVERSAL_MIN_BODY_RATIO = 0.45;
 export const REVERSAL_MAX_CANDLE_AGE_MS = 10 * 60_000; // 2 completed 5m bars
+export const REVERSAL_MIN_PRIOR_MOVE_PCT = 0.004; // 0.40% minimum prior swing
+export const REVERSAL_START_TIME_IST = "09:30";
+export const REVERSAL_END_TIME_IST = "14:30";
+
+const IST_TIME_FMT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
 
 // Percentage-based bounds so indices (NIFTY/SENSEX) and stocks share one formula
 export const REVERSAL_RISK_BOUNDS = Object.freeze({
@@ -113,6 +123,29 @@ export function evaluateReversal5m(candles5m = [], levels = {}, options = {}) {
   const i = completed.length - 1;
   const curr = completed[i];
   const prev = completed[i - 1];
+
+  const startTime = options.startTime ?? REVERSAL_START_TIME_IST;
+  const endTime = options.endTime ?? REVERSAL_END_TIME_IST;
+  if (startTime && endTime) {
+    const barTime = IST_TIME_FMT.format(curr.ts);
+    if (barTime < startTime || barTime > endTime) {
+      return {
+        triggered: false,
+        direction: 0,
+        side: null,
+        stage: "OUTSIDE_WINDOW",
+        entryType: null,
+        level: null,
+        swingInvalidation: null,
+        bosConfirmed: false,
+        bodyRatio: 0,
+        triggerCandleTs: curr.date,
+        candleCount: completed.length,
+        reason: `Outside reversal entry window (${startTime}–${endTime} IST).`,
+      };
+    }
+  }
+
   const priorStart = Math.max(0, i - lookback);
   // Prior context excludes trigger bar (and sweep bar when checking swing extremes)
   const prior = completed.slice(priorStart, i);
@@ -124,9 +157,10 @@ export function evaluateReversal5m(candles5m = [], levels = {}, options = {}) {
   const startClose = prior[0].close;
   const prevClose = prev.close;
 
-  // Require meaningful prior movement so flat sideways chop isn't misread as a reversal
+  // Require meaningful prior movement so flat sideways chop or tiny pullbacks
+  // aren't misread as exhausted reversals (backtest-calibrated >= 0.40%).
   const netMove = prevClose - startClose;
-  const minTrendPct = options.minPriorMovePct ?? 0.0015; // 0.15% prior move
+  const minTrendPct = options.minPriorMovePct ?? REVERSAL_MIN_PRIOR_MOVE_PCT;
   const hadDownswing =
     priorRange > 0 &&
     netMove < 0 &&

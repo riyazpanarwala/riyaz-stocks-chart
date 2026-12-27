@@ -88,16 +88,16 @@ test("NIFTY 5m bottom sweep & reclaim triggers REVERSAL BUY CALL with tight swee
   const rows = [
     makeRow(24450, { peOi: 120000 }),
     makeRow(24500, { peOi: 220000, ceOi: 40000 }), // key PE OI support swept
-    makeRow(24650, { ceOi: 250000, peOi: 20000 }), // distant CE OI target wall
-    makeRow(24750, { ceOi: 200000, peOi: 10000 }),
+    makeRow(24700, { ceOi: 250000, peOi: 20000 }), // distant CE OI target wall
+    makeRow(24800, { ceOi: 200000, peOi: 10000 }),
   ];
-  const sig = generateSignal(rows, 24500, 1.1, 24517, {
+  const sig = generateSignal(rows, 24500, 1.1, 24527.2, {
     now: NOW,
     marketOpen: true,
     timestamp: NOW,
     mode: "reversal",
     isIndex: true,
-    candles5m: makeCandles(bottomSweepBars(24500, 10)),
+    candles5m: makeCandles(bottomSweepBars(24500, 16)),
   });
 
   assert.equal(sig.rawSignal, "BUY CALL");
@@ -106,30 +106,30 @@ test("NIFTY 5m bottom sweep & reclaim triggers REVERSAL BUY CALL with tight swee
   assert.equal(sig.reversalStrategy.stage, "TRIGGERED");
   assert.equal(sig.reversalStrategy.bosConfirmed, true);
   assert.equal(sig.reversalStrategy.entryType, "SWEEP_RECLAIM_BOS");
-  assert.equal(sig.tradePlan.invalidationSpot, 24480);
+  assert.equal(sig.tradePlan.invalidationSpot, 24468);
   assert.ok(sig.tradePlan.riskRewardRatio >= MIN_REVERSAL_RISK_REWARD);
 });
 
 test("SENSEX 5m top sweep & rejection triggers REVERSAL BUY PUT with tight sweep SL and R:R >= 2.0", () => {
   const rows = [
-    makeRow(81800, { peOi: 200000, ceOi: 10000 }),
-    makeRow(82000, { peOi: 250000, ceOi: 20000 }),
+    makeRow(81700, { peOi: 200000, ceOi: 10000 }),
+    makeRow(81800, { peOi: 250000, ceOi: 20000 }),
     makeRow(82500, { ceOi: 240000, peOi: 30000 }), // key CE OI resistance swept
     makeRow(82600, { ceOi: 180000, peOi: 10000 }),
   ];
-  const sig = generateSignal(rows, 82500, 0.9, 82432, {
+  const sig = generateSignal(rows, 82500, 0.9, 82398, {
     now: NOW,
     marketOpen: true,
     timestamp: NOW,
     mode: "reversal",
     isIndex: true,
-    candles5m: makeCandles(topSweepBars(82500, 40)),
+    candles5m: makeCandles(topSweepBars(82500, 60)),
   });
 
   assert.equal(sig.rawSignal, "BUY PUT");
   assert.match(sig.signal, /REVERSAL BUY PUT/i);
   assert.equal(sig.reversalStrategy.bosConfirmed, true);
-  assert.equal(sig.tradePlan.invalidationSpot, 82580);
+  assert.equal(sig.tradePlan.invalidationSpot, 82620);
   assert.ok(sig.tradePlan.riskRewardRatio >= MIN_REVERSAL_RISK_REWARD);
 });
 
@@ -157,56 +157,61 @@ test("F&O stock 5m bottom sweep uses stock risk bounds and lower volume floor", 
   assert.ok(sig.tradePlan.riskRewardRatio >= MIN_REVERSAL_RISK_REWARD);
 });
 
-test("Reversal rejects doji close, flat chop, opposing OI wall blocking R:R, and stale data", () => {
+test("Reversal rejects doji close, flat chop, weak move, opposing OI wall blocking R:R, and stale data", () => {
   // 1. Weak doji reclaim candle -> WAITING_CONFIRMATION
-  const dojiBars = bottomSweepBars(24500, 10);
+  const dojiBars = bottomSweepBars(24500, 16);
   dojiBars[dojiBars.length - 1] = { open: 24504, high: 24520, low: 24495, close: 24505 };
   const dojiRes = evaluateReversal5m(makeCandles(dojiBars), { supportLevels: [24500] }, { now: NOW });
   assert.equal(dojiRes.triggered, false);
   assert.equal(dojiRes.stage, "WAITING_CONFIRMATION");
 
-  // 2. Flat sideways chop -> WAITING_CONTEXT
+  // 2. Weak prior move (< 0.40%) -> WAITING_CONTEXT
+  const weakRes = evaluateReversal5m(makeCandles(bottomSweepBars(24500, 6)), { supportLevels: [24500] }, { now: NOW });
+  assert.equal(weakRes.triggered, false);
+  assert.equal(weakRes.stage, "WAITING_CONTEXT");
+
+  // 3. Flat sideways chop -> WAITING_CONTEXT
   const flatBars = Array.from({ length: 10 }, () => ({ open: 24500, high: 24505, low: 24495, close: 24501 }));
   const flatRes = evaluateReversal5m(makeCandles(flatBars), { supportLevels: [24495] }, { now: NOW });
   assert.equal(flatRes.triggered, false);
   assert.equal(flatRes.stage, "WAITING_CONTEXT");
 
-  // 3. Nearby CE OI wall at 24550 blocks 1:2.0 R:R
+  // 4. Nearby CE OI wall at 24550 blocks 1:2.0 R:R
   const blockedRows = [
     makeRow(24500, { peOi: 220000, ceOi: 40000 }),
     makeRow(24550, { ceOi: 250000, peOi: 20000 }),
   ];
-  const blockedSig = generateSignal(blockedRows, 24500, 1.1, 24517, {
+  const blockedSig = generateSignal(blockedRows, 24500, 1.1, 24527.2, {
     now: NOW,
     marketOpen: true,
     timestamp: NOW,
     mode: "reversal",
-    candles5m: makeCandles(bottomSweepBars(24500, 10)),
+    candles5m: makeCandles(bottomSweepBars(24500, 16)),
   });
   assert.equal(blockedSig.rawSignal, "NO TRADE");
   assert.match(blockedSig.reason, /Opposing OI wall at 24550/i);
 
-  // 4. Missing quote timestamp fails closed
+  // 5. Missing quote timestamp fails closed
   const noTsRows = [
     makeRow(24500, { peOi: 220000, ceOi: 40000 }),
     makeRow(24650, { ceOi: 250000, peOi: 20000 }),
   ];
-  const noTsSig = generateSignal(noTsRows, 24500, 1.1, 24517, {
+  const noTsSig = generateSignal(noTsRows, 24500, 1.1, 24527.2, {
     now: NOW,
     marketOpen: true,
     mode: "reversal",
-    candles5m: makeCandles(bottomSweepBars(24500, 10)),
+    candles5m: makeCandles(bottomSweepBars(24500, 16)),
   });
   assert.equal(noTsSig.rawSignal, "NO TRADE");
   assert.match(noTsSig.reason, /stale/i);
 
-  // 5. Stale 5m trigger candle (> 10m old)
-  const staleCandleSig = generateSignal(noTsRows, 24500, 1.1, 24517, {
+  // 6. Stale 5m trigger candle (> 10m old)
+  const staleCandleSig = generateSignal(noTsRows, 24500, 1.1, 24527.2, {
     now: NOW,
     marketOpen: true,
     timestamp: NOW,
     mode: "reversal",
-    candles5m: makeCandles(bottomSweepBars(24500, 10), 5, NOW - 20 * 60_000),
+    candles5m: makeCandles(bottomSweepBars(24500, 16), 5, NOW - 20 * 60_000),
   });
   assert.equal(staleCandleSig.rawSignal, "NO TRADE");
   assert.match(staleCandleSig.reason, /5m reversal candle is stale/i);
