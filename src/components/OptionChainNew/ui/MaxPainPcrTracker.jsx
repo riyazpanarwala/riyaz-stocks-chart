@@ -612,14 +612,20 @@ export const MaxPainPcrTracker = React.memo(function MaxPainPcrTracker({
             <BarChart
               data={displayLossCurve}
               barCategoryGap="18%"
-              margin={{ top: 10, right: 10, left: -10, bottom: 0 }}
+              margin={{ top: 20, right: 10, left: 8, bottom: 0 }}
             >
               <CartesianGrid stroke={C.border} strokeDasharray="3 3" opacity={0.6} />
               <XAxis dataKey="strike" tick={{ fill: C.muted, fontSize: 9 }} interval="preserveStartEnd" />
               <YAxis
                 tick={{ fill: C.muted, fontSize: 9 }}
-                tickFormatter={(v) => fmtK(v)}
-                width={45}
+                tickFormatter={(v) => {
+                  const abs = Math.abs(v);
+                  if (abs >= 1e7) return `${(v / 1e7).toFixed(0)}Cr`;
+                  if (abs >= 1e5) return `${(v / 1e5).toFixed(0)}L`;
+                  if (abs >= 1e3) return `${(v / 1e3).toFixed(0)}K`;
+                  return String(v);
+                }}
+                width={52}
               />
               <Tooltip
                 content={<LossCurveTooltip maxPain={activeMaxPain} />}
