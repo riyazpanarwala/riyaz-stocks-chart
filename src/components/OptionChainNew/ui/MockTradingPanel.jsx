@@ -42,6 +42,7 @@ export function MockTradingPanel({
   setLots,
   activeSignalInfo,
   autoMockStatus = null,
+  noTradeDiagnostic = null,
   crossSymbolOpenTrades = [],
   currentSymbol = null,
   placeManualMockTrade,
@@ -251,6 +252,32 @@ export function MockTradingPanel({
           )}
         </div>
       </div>
+
+      {/* Live "Why no mock trade?" Diagnostic */}
+      {isViewingToday && openTrades.length === 0 && noTradeDiagnostic && (() => {
+        const tone = noTradeDiagnostic.tone;
+        const border = tone === "danger" ? C.red : tone === "warn" ? C.yellow : tone === "ok" ? C.green : C.border;
+        const bg = tone === "danger" ? C.redBg : tone === "warn" ? "#2b220a" : tone === "ok" ? C.greenBg : C.surface;
+        const color = tone === "danger" ? C.red : tone === "warn" ? C.yellow : tone === "ok" ? C.green : C.text;
+        return (
+          <div style={{
+            background: bg, border: `1px solid ${border}`, borderRadius: 8, padding: "8px 12px",
+            display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6,
+            fontSize: 11,
+          }}>
+            <div style={{ color }}>
+              <span style={{ fontWeight: 700 }}>Why no mock trade:</span>{" "}
+              <b>{noTradeDiagnostic.label}</b>
+              {noTradeDiagnostic.detail && (
+                <span style={{ color: C.muted }}> — {noTradeDiagnostic.detail}</span>
+              )}
+            </div>
+            <span style={{ fontSize: 10, color: C.muted, fontFamily: "monospace" }}>
+              {noTradeDiagnostic.code}
+            </span>
+          </div>
+        );
+      })()}
 
       {/* Cross-symbol open trade warning */}
       {isViewingToday && crossSymbolOpenTrades.length > 0 && (

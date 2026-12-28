@@ -53,6 +53,7 @@ export function useMockTrading({
   atm = 0,
   sig = null,
   breakoutSignals = [],
+  marketOpen = true,
   now = Date.now(),
 }) {
   const todayDateKey = getTradingDateKey(now);
@@ -77,9 +78,11 @@ export function useMockTrading({
 
   // Derive current active signal & plan whenever a directional signal is generated
   const activeSignalInfo = useMemo(() => {
-    if (!rows?.length || !(spot > 0)) return null;
+    if (!marketOpen || !rows?.length || !(spot > 0)) return null;
+    // Only BULLISH_BREAKOUT / BEARISH_BREAKDOWN (strength 85) confirm a level breakout;
+    // BULLISH_MOMENTUM / BEARISH_MOMENTUM are always emitted at strength 60 (non-confirming).
     const activeBreakout = breakoutSignals.find(
-      (s) => (s.strength ?? 0) >= 65 && ["BULLISH_BREAKOUT", "BEARISH_BREAKDOWN", "BULLISH_MOMENTUM", "BEARISH_MOMENTUM"].includes(s.type)
+      (s) => (s.strength ?? 0) >= 65 && ["BULLISH_BREAKOUT", "BEARISH_BREAKDOWN"].includes(s.type)
     );
     const pitch = strikePitch(rows, spot) || (instrument?.type === "index" ? 50 : 10);
     const isBull = activeBreakout ? activeBreakout.type.includes("BULLISH") : (!sig?.isLatched && sig?.rawSignal === "BUY CALL");
@@ -101,7 +104,11 @@ export function useMockTrading({
     if (!selection || !selection.quote?.valid) return null;
 
     const { strike: recommendedStrike, side, ltp, ask, estDelta } = selection;
-    const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}`;
+    const triggerToken = activeBreakout?.id
+      ?? sig?.emaStrategy?.entry1m?.triggerCandleTs
+      ?? sig?.reversalStrategy?.triggerCandleTs
+      ?? "";
+    const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}${triggerToken ? `|${triggerToken}` : ""}`;
     const maxOptRiskPct = sig?.emaStrategy?.mode === "scalp" ? 0.15 : 0.20;
     const spotStopOverride = !activeBreakout && Number.isFinite(sig?.tradePlan?.invalidationSpot)
       ? sig.tradePlan.invalidationSpot
@@ -132,44 +139,52 @@ export function useMockTrading({
       triggerTitle: activeBreakout?.title ?? sig?.reason ?? "Directional Signal",
       plan,
     };
-  }, [rows, spot, atm, sig, breakoutSignals, instrument, activeExpiry, now]);
+  }, [rows, spot, atm, sig, breakoutSignals, instrument, activeExpiry, marketOpen, now]);
 
-  // Track when each signalKey first appeared and reset refs when signal disappears
+  const autoMockStatus = useMemo(
+    () => getAutoMockBlockStatus(trades, { now, strength: activeSignalInfo?.strength }),
+    [trades, now, activeSignalInfo?.strength]
+  );
+
+  // Track when each signalKey first became eligible and reset refs when signal clears
+  // or while auto-mock is blocked (so cooldown expiry doesn't reject a still-active setup as stale).
   useEffect(() => {
     if (!activeSignalInfo) {
       lastEnteredSignalRef.current = null;
       signalFirstSeenRef.current = { key: null, at: null };
       return;
     }
-    if (signalFirstSeenRef.current.key !== activeSignalInfo.signalKey) {
+    if (autoMockStatus.blocked || signalFirstSeenRef.current.key !== activeSignalInfo.signalKey) {
       signalFirstSeenRef.current = { key: activeSignalInfo.signalKey, at: now };
     }
-  }, [activeSignalInfo, now]);
+  }, [activeSignalInfo, autoMockStatus.blocked, now]);
 
   // Auto-enter mock trade whenever Auto-Mock is ON, signal is fresh, and no other trade is currently open
   useEffect(() => {
-    if (!autoMock || !activeSignalInfo) return;
+    if (!autoMock || !activeSignalInfo || !marketOpen) return;
     const { signalKey } = activeSignalInfo;
     if (lastEnteredSignalRef.current === signalKey) return;
 
     const signalFirstSeenAt =
       signalFirstSeenRef.current.key === signalKey ? signalFirstSeenRef.current.at : now;
 
+    if (!canAutoEnterMockTrade(trades, signalKey, lastEnteredSignalRef.current, {
+      now,
+      signalFirstSeenAt,
+      strength: activeSignalInfo.strength,
+    })) return;
+
+    lastEnteredSignalRef.current = signalKey;
+    const trade = createMockTrade({
+      ...activeSignalInfo,
+      lots,
+      now,
+    });
     setTrades((prev) => {
-      if (!canAutoEnterMockTrade(prev, signalKey, lastEnteredSignalRef.current, {
-        now,
-        signalFirstSeenAt,
-        strength: activeSignalInfo.strength,
-      })) return prev;
-      lastEnteredSignalRef.current = signalKey;
-      const trade = createMockTrade({
-        ...activeSignalInfo,
-        lots,
-        now,
-      });
+      if (prev.some((t) => t.status === "OPEN" || t.signalKey === signalKey)) return prev;
       return [trade, ...prev];
     });
-  }, [autoMock, activeSignalInfo, lots, now]);
+  }, [autoMock, activeSignalInfo, marketOpen, trades, lots, now]);
 
   // Map live option prices for all open trades matching current symbol & expiry
   const livePricesById = useMemo(() => {
@@ -287,14 +302,113 @@ export function useMockTrading({
   }, []);
 
   const stats = useMemo(() => computeMockStats(trades, livePricesById), [trades, livePricesById]);
-  const autoMockStatus = useMemo(
-    () => getAutoMockBlockStatus(trades, { now, strength: activeSignalInfo?.strength }),
-    [trades, now, activeSignalInfo?.strength]
-  );
   const crossSymbolOpenTrades = useMemo(
     () => trades.filter((t) => t.status === "OPEN" && (t.symbol !== instrument?.symbol || (activeExpiry && t.expiry !== activeExpiry))),
     [trades, instrument?.symbol, activeExpiry]
   );
+
+  // Live diagnostic explaining exactly why no mock trade is entering right now
+  const noTradeDiagnostic = useMemo(() => {
+    if (!autoMock) {
+      return { code: "AUTO_MOCK_OFF", label: "Auto-Mock is OFF", detail: "Turn Auto-Mock ON to automatically enter qualifying signals.", tone: "muted" };
+    }
+    if (!marketOpen) {
+      return { code: "MARKET_CLOSED", label: "Market closed or data error", detail: "Waiting for live market session and valid option chain data.", tone: "muted" };
+    }
+    if (!rows?.length || !(spot > 0)) {
+      return { code: "NO_CHAIN_DATA", label: "Waiting for option chain", detail: "No strikes or spot price loaded yet.", tone: "muted" };
+    }
+    if (autoMockStatus.blocked) {
+      return {
+        code: autoMockStatus.reason ?? "BLOCKED",
+        label: autoMockStatus.label,
+        detail: "Risk guard is preventing a new auto-mock entry right now.",
+        tone: autoMockStatus.reason === "COOLDOWN" ? "warn" : "danger",
+      };
+    }
+
+    const activeBreakout = breakoutSignals.find(
+      (s) => (s.strength ?? 0) >= 65 && ["BULLISH_BREAKOUT", "BEARISH_BREAKDOWN"].includes(s.type)
+    );
+    const hasFreshDirectional = Boolean(activeBreakout) || (!sig?.isLatched && (sig?.rawSignal === "BUY CALL" || sig?.rawSignal === "BUY PUT"));
+    if (!hasFreshDirectional) {
+      if (sig?.isLatched && (sig?.rawSignal === "BUY CALL" || sig?.rawSignal === "BUY PUT")) {
+        return { code: "LATCHED_ONLY", label: "Signal latched (not fresh)", detail: "Waiting for a fresh trigger candle before entering.", tone: "warn" };
+      }
+      const modeLabel = sig?.emaStrategy?.mode === "scalp"
+        ? "Scalp 5m"
+        : sig?.reversalStrategy
+          ? "Reversal 5m"
+          : "Intraday 15m";
+      return {
+        code: "NO_SIGNAL",
+        label: `No ${modeLabel} signal`,
+        detail: sig?.reason ?? "Waiting for trend alignment and entry candle confirmation.",
+        tone: "muted",
+      };
+    }
+
+    const strength = activeBreakout ? activeBreakout.strength : (sig?.strength ?? 0);
+    if (!activeBreakout && strength < 65) {
+      return {
+        code: "LOW_STRENGTH",
+        label: `Signal strength ${strength}% (< 65%)`,
+        detail: "Auto-mock requires at least 65% conviction to enter.",
+        tone: "warn",
+      };
+    }
+
+    if (!activeSignalInfo) {
+      const pitch = strikePitch(rows, spot) || (instrument?.type === "index" ? 50 : 10);
+      const isBull = activeBreakout ? activeBreakout.type.includes("BULLISH") : sig?.rawSignal === "BUY CALL";
+      const isBear = activeBreakout ? activeBreakout.type.includes("BEARISH") : sig?.rawSignal === "BUY PUT";
+      const selection = selectRecommendedOption({
+        rows, atm, pitch, isBull, isBear, activeBreakout, lotSize: instrument?.lot ?? 1,
+      });
+      if (!selection) {
+        return { code: "NO_STRIKE", label: "No valid option strike", detail: "Could not select an active ITM/ATM contract for this signal.", tone: "warn" };
+      }
+      if (!selection.quote?.valid) {
+        const spread = Number.isFinite(selection.quote?.spreadPct) ? `${selection.quote.spreadPct.toFixed(1)}%` : "missing bid/ask";
+        return {
+          code: "INVALID_QUOTE",
+          label: `Option quote illiquid (${selection.strike} ${selection.side})`,
+          detail: `Bid/ask validation failed (${spread}; requires spread ≤ 3% and min volume).`,
+          tone: "danger",
+        };
+      }
+    }
+
+    if (activeSignalInfo) {
+      const firstSeen = signalFirstSeenRef.current.key === activeSignalInfo.signalKey
+        ? signalFirstSeenRef.current.at
+        : now;
+      if (lastEnteredSignalRef.current === activeSignalInfo.signalKey) {
+        return {
+          code: "ALREADY_ENTERED",
+          label: "Signal already entered",
+          detail: `Already processed ${activeSignalInfo.symbol} ${activeSignalInfo.strike} ${activeSignalInfo.side}. Waiting for next trigger candle.`,
+          tone: "muted",
+        };
+      }
+      if (Number.isFinite(firstSeen) && now - firstSeen > 60_000) {
+        return {
+          code: "STALE_SIGNAL",
+          label: "Signal expired (> 60s old)",
+          detail: "Skipped late entry to avoid chasing. Waiting for a fresh trigger.",
+          tone: "warn",
+        };
+      }
+      return {
+        code: "READY",
+        label: "Ready to enter",
+        detail: `${activeSignalInfo.symbol} ${activeSignalInfo.strike} ${activeSignalInfo.side} (${activeSignalInfo.strength}%) meets all criteria.`,
+        tone: "ok",
+      };
+    }
+
+    return null;
+  }, [autoMock, marketOpen, rows, spot, atm, sig, breakoutSignals, instrument, autoMockStatus, activeSignalInfo, now]);
 
   const dailySummaries = useMemo(() => {
     const dates = listLedgerDates(todayDateKey);
@@ -330,6 +444,7 @@ export function useMockTrading({
     setLots,
     activeSignalInfo,
     autoMockStatus,
+    noTradeDiagnostic,
     crossSymbolOpenTrades,
     currentSymbol: instrument?.symbol ?? null,
     placeManualMockTrade,

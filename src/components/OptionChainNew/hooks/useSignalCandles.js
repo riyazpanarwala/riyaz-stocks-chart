@@ -53,7 +53,20 @@ export function useSignalCandles(instrument, intervalMinutes = 5, { spot = 0, is
         if (cancelled) return;
         const rawCandles = shoonyaRes?.data?.candles;
         if (Array.isArray(rawCandles) && rawCandles.length > 0) {
-          setData({ symbol: instrument.symbol, intervalMinutes: normalizedInterval, loaded: true, candles: normalizeShoonyaCandles(rawCandles) });
+          const normalized = normalizeShoonyaCandles(rawCandles);
+          setData((prev) => {
+            // When WS is live, preserve a newer in-progress live bucket that REST may not have closed/returned yet
+            if (isWsConnected && prev.symbol === instrument.symbol && prev.intervalMinutes === normalizedInterval && prev.candles.length > 0) {
+              const prevLast = prev.candles[prev.candles.length - 1];
+              const nextLast = normalized[normalized.length - 1];
+              const prevLastTs = Date.parse(prevLast.date);
+              const nextLastTs = nextLast ? Date.parse(nextLast.date) : NaN;
+              if (Number.isFinite(prevLastTs) && (!Number.isFinite(nextLastTs) || prevLastTs > nextLastTs)) {
+                return { symbol: instrument.symbol, intervalMinutes: normalizedInterval, loaded: true, candles: [...normalized, prevLast] };
+              }
+            }
+            return { symbol: instrument.symbol, intervalMinutes: normalizedInterval, loaded: true, candles: normalized };
+          });
           return;
         }
       } catch {
@@ -93,11 +106,10 @@ export function useSignalCandles(instrument, intervalMinutes = 5, { spot = 0, is
     };
 
     fetchCandles();
-    // Only poll periodically when WebSocket is not connected; when WS is live, ticks update candles in real time
-    if (isWsConnected) {
-      return () => { cancelled = true; };
-    }
-    const id = setInterval(fetchCandles, REFRESH_MS);
+    // Poll every REFRESH_MS normally; when WebSocket is live, keep a lightweight periodic REST sync
+    // (60s for 1m candles, 120s for >=3m) so candles never stay flat or stuck on INSUFFICIENT_DATA.
+    const pollMs = isWsConnected ? (normalizedInterval <= 1 ? 60_000 : 120_000) : REFRESH_MS;
+    const id = setInterval(fetchCandles, pollMs);
     return () => {
       cancelled = true;
       clearInterval(id);
