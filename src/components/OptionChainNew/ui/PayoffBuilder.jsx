@@ -59,6 +59,33 @@ function legExpiryPnl(leg, expirySpot, premium, lotSize) {
   return perUnit * leg.lots * lotSize;
 }
 
+const PRESET_INFO = {
+  "bull-call": {
+    title: "Bull Call Spread",
+    when: "Use when mildly bullish — you expect spot to rise moderately toward the sold CE strike. Lower cost and lower breakeven than a naked call, with capped profit & loss.",
+  },
+  "bear-put": {
+    title: "Bear Put Spread",
+    when: "Use when mildly bearish — you expect spot to fall moderately toward the sold PE strike. Lower cost than a naked put, with capped profit & loss.",
+  },
+  "long-straddle": {
+    title: "Long Straddle",
+    when: "Use before a big move or event (news, policy, breakout) when direction is uncertain. Avoid in sideways/range-bound markets where theta decay eats both premiums.",
+  },
+  "short-straddle": {
+    title: "Short Straddle",
+    when: "Use when you expect a quiet, range-bound expiry near ATM so time decay works for you. Carries unlimited risk on sharp breakouts either way.",
+  },
+  "iron-condor": {
+    title: "Iron Condor",
+    when: "Use when you expect spot to stay between the two sold strikes until expiry. Earns theta decay with strictly defined max profit and max loss.",
+  },
+  custom: {
+    title: "Custom Strategy",
+    when: "Custom multi-leg setup — review Max Profit, Max Loss, and Breakeven(s) carefully above before entering.",
+  },
+};
+
 function fmtInr(val) {
   const abs = Math.abs(Math.round(val));
   const sign = val < 0 ? "-" : val > 0 ? "+" : "";
@@ -141,12 +168,19 @@ export const PayoffBuilder = React.memo(function PayoffBuilder({
 
     const points = 80;
     const inc = (high - low) / points;
-    const series = [];
+    const sampleSet = new Set();
     for (let i = 0; i <= points; i += 1) {
-      const s = low + i * inc;
-      const pnl = resolvedLegs.reduce((sum, l) => sum + legExpiryPnl(l, s, l.premium, lotSize), 0);
-      series.push({ spot: Math.round(s), pnl: Math.round(pnl) });
+      sampleSet.add(Math.round(low + i * inc));
     }
+    // Include exact leg strikes so Max Profit / Max Loss corners are exact
+    for (const l of resolvedLegs) {
+      sampleSet.add(l.strike);
+    }
+    const sampleSpots = Array.from(sampleSet).sort((a, b) => a - b);
+    const series = sampleSpots.map((s) => ({
+      spot: s,
+      pnl: Math.round(resolvedLegs.reduce((sum, l) => sum + legExpiryPnl(l, s, l.premium, lotSize), 0)),
+    }));
 
     // Check wing slopes for unlimited profit/loss
     const highSlope = resolvedLegs.reduce((sum, l) => {
@@ -248,6 +282,25 @@ export const PayoffBuilder = React.memo(function PayoffBuilder({
           ))}
         </div>
       </div>
+
+      {/* When to use info banner */}
+      {PRESET_INFO[activePreset] && (
+        <div
+          style={{
+            background: "#14253d44",
+            border: `1px solid ${C.blue}44`,
+            borderRadius: 7,
+            padding: "7px 10px",
+            marginBottom: 12,
+            fontSize: 11,
+            color: C.text,
+            lineHeight: 1.5,
+          }}
+        >
+          <b style={{ color: C.blue }}>💡 When to use ({PRESET_INFO[activePreset].title}):</b>{" "}
+          <span style={{ color: C.muted }}>{PRESET_INFO[activePreset].when}</span>
+        </div>
+      )}
 
       {/* KPI Strip */}
       {analysis && (
