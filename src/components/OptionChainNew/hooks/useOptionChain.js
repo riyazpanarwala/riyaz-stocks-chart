@@ -161,6 +161,8 @@ export function useOptionChain(instrument, selectedExpiry = null) {
   // Batched tick buffer to keep React UI smooth under heavy tick load
   const tickBufferRef = useRef([]);
   const throttleTimerRef = useRef(null);
+  const tickTimesRef = useRef([]);
+  const [wsHealth, setWsHealth] = useState({ lastTickAt: null, ticksPerMin: 0 });
 
   const applyBatchedTicks = useCallback(() => {
     throttleTimerRef.current = null;
@@ -273,9 +275,18 @@ export function useOptionChain(instrument, selectedExpiry = null) {
   }, []);
 
   const handleTick = useCallback((tick) => {
+    const nowMs = Date.now();
+    const cutoff = nowMs - 60_000;
+    const times = tickTimesRef.current;
+    times.push(nowMs);
+    while (times.length > 0 && times[0] < cutoff) times.shift();
+
     tickBufferRef.current.push(tick);
     if (!throttleTimerRef.current) {
-      throttleTimerRef.current = setTimeout(applyBatchedTicks, 150);
+      throttleTimerRef.current = setTimeout(() => {
+        setWsHealth({ lastTickAt: nowMs, ticksPerMin: tickTimesRef.current.length });
+        applyBatchedTicks();
+      }, 150);
     }
   }, [applyBatchedTicks]);
 
@@ -352,5 +363,6 @@ export function useOptionChain(instrument, selectedExpiry = null) {
     dataSource,
     isWsConnected,
     wsStatus,
+    wsHealth,
   };
 }

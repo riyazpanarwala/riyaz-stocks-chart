@@ -82,9 +82,35 @@ function renderPriceWithAtp(leg) {
   const ap = leg?.averagePrice ?? 0;
   const hasAtp = ap > 0;
   const aboveAtp = hasAtp && lp >= ap;
+
+  const bid = leg?.bidprice ?? 0;
+  const ask = leg?.askPrice ?? 0;
+  const hasSpread = bid > 0 && ask > 0 && ask >= bid;
+  const mid = hasSpread ? (bid + ask) / 2 : 0;
+  const spreadPct = mid > 0 ? ((ask - bid) / mid) * 100 : null;
+  const spreadColor = spreadPct == null ? C.muted : spreadPct <= 0.5 ? C.green : spreadPct <= 1.5 ? C.yellow : C.red;
+
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 1 }}>
-      <span>₹{lp}</span>
+      <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+        <span>₹{lp}</span>
+        {spreadPct != null && (
+          <span
+            title={`Bid-Ask Spread: ₹${bid.toFixed(2)} / ₹${ask.toFixed(2)} (${spreadPct.toFixed(2)}%)`}
+            style={{
+              fontSize: 8.5,
+              fontWeight: 700,
+              padding: "0 3px",
+              borderRadius: 3,
+              color: spreadColor,
+              background: spreadPct > 1.5 ? "#2d1212" : spreadPct > 0.5 ? "#2d2200" : "#052e16",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {spreadPct.toFixed(1)}%
+          </span>
+        )}
+      </div>
       {hasAtp && (
         <span
           title={`Intraday Option ATP/VWAP: ₹${ap.toFixed(2)} (${aboveAtp ? "Above" : "Below"} VWAP)`}

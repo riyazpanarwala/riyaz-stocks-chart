@@ -40,6 +40,29 @@ function getAuth() {
   return { uid, accessToken };
 }
 
+function isOptionPosition(pos) {
+  if (!pos) return false;
+  const exch = String(pos.exch || "").toUpperCase();
+  if (!["NFO", "BFO", "MCX"].includes(exch)) return false;
+  const netQty = parseInt(pos.netqty || "0", 10);
+  if (!Number.isFinite(netQty) || netQty === 0) return false;
+  const inst = String(pos.instname || "").toUpperCase();
+  if (inst.startsWith("OPT")) return true;
+  if (inst.startsWith("FUT")) return false;
+  return /(CE|PE)$/i.test(String(pos.tsym || "")) || /\d+(C|P)\d+$/i.test(String(pos.tsym || ""));
+}
+
+function isPendingOptionOrder(ord) {
+  if (!ord) return false;
+  const exch = String(ord.exch || "").toUpperCase();
+  if (!["NFO", "BFO", "MCX"].includes(exch)) return false;
+  const status = String(ord.status || "").toUpperCase();
+  if (!["OPEN", "PENDING", "TRIGGER_PENDING", "AFTER_MARKET_ORDER_REQ_RECEIVED"].includes(status)) return false;
+  const inst = String(ord.instname || "").toUpperCase();
+  if (inst.startsWith("FUT")) return false;
+  return inst.startsWith("OPT") || /(CE|PE)$/i.test(String(ord.tsym || "")) || /\d+(C|P)\d+$/i.test(String(ord.tsym || ""));
+}
+
 export async function GET(request) {
   const auth = getAuth();
   if (!auth) {
@@ -79,6 +102,38 @@ export async function GET(request) {
       const res = await callShoonya("PositionBook", { uid: auth.uid, actid: auth.uid }, auth.accessToken);
       const list = Array.isArray(res) ? res : [];
       return NextResponse.json({ ok: true, positions: list }, { headers: { "Cache-Control": "no-store" } });
+    }
+
+    if (action === "open-options") {
+      const [posRes, ordRes] = await Promise.all([
+        callShoonya("PositionBook", { uid: auth.uid, actid: auth.uid }, auth.accessToken),
+        callShoonya("OrderBook", { uid: auth.uid }, auth.accessToken),
+      ]);
+      const positions = (Array.isArray(posRes) ? posRes : [])
+        .filter(isOptionPosition)
+        .map((p) => ({
+          exch: p.exch,
+          tsym: p.tsym,
+          prd: p.prd || "M",
+          netqty: parseInt(p.netqty || "0", 10),
+          rpnl: parseFloat(p.rpnl || "0") || 0,
+          urmtom: parseFloat(p.urmtom || "0") || 0,
+        }));
+      const pendingOrders = (Array.isArray(ordRes) ? ordRes : [])
+        .filter(isPendingOptionOrder)
+        .map((o) => ({
+          norenordno: o.norenordno,
+          exch: o.exch,
+          tsym: o.tsym,
+          qty: parseInt(o.qty || "0", 10),
+          trantype: o.trantype,
+          status: o.status,
+          trgprc: o.trgprc,
+        }));
+      return NextResponse.json(
+        { ok: true, positions, pendingOrders },
+        { headers: { "Cache-Control": "no-store" } },
+      );
     }
 
     return NextResponse.json({ ok: false, error: `Unknown action: ${action}` }, { status: 400 });
@@ -249,6 +304,73 @@ export async function POST(request) {
         );
       }
       return NextResponse.json({ ok: true, norenordno: res.norenordno, raw: res });
+    }
+
+    if (action === "exit-all") {
+      const [posRes, ordRes] = await Promise.all([
+        callShoonya("PositionBook", { uid: auth.uid, actid: auth.uid }, auth.accessToken),
+        callShoonya("OrderBook", { uid: auth.uid }, auth.accessToken),
+      ]);
+
+      const pendingOrders = (Array.isArray(ordRes) ? ordRes : []).filter(isPendingOptionOrder);
+      const openPositions = (Array.isArray(posRes) ? posRes : []).filter(isOptionPosition);
+
+      const cancelledOrders = [];
+      const exitedPositions = [];
+      const errors = [];
+
+      // 1. Cancel pending/SL option orders first so nothing double-executes
+      for (const ord of pendingOrders) {
+        try {
+          const res = await callShoonya("CancelOrder", { uid: auth.uid, norenordno: String(ord.norenordno) }, auth.accessToken);
+          if (res?.stat === "Ok") cancelledOrders.push(ord.norenordno);
+          else errors.push(`Cancel ${ord.tsym} (#${ord.norenordno}): ${res?.emsg || "Failed"}`);
+        } catch (err) {
+          errors.push(`Cancel ${ord.tsym} (#${ord.norenordno}): ${err?.message || "Failed"}`);
+        }
+      }
+
+      // 2. Square off every open option position at market
+      for (const pos of openPositions) {
+        const netQty = parseInt(pos.netqty || "0", 10);
+        const exitQty = Math.abs(netQty);
+        if (!(exitQty > 0)) continue;
+        const trantype = netQty > 0 ? "S" : "B";
+        try {
+          const res = await callShoonya(
+            "PlaceOrder",
+            {
+              uid: auth.uid,
+              actid: auth.uid,
+              exch: pos.exch,
+              tsym: pos.tsym,
+              qty: String(exitQty),
+              prc: "0",
+              dscqty: "0",
+              prd: VALID_PRD.has(pos.prd) ? pos.prd : "M",
+              trantype,
+              prctyp: "MKT",
+              ret: "DAY",
+              ordersource: "API",
+            },
+            auth.accessToken,
+          );
+          if (res?.stat === "Ok" && res?.norenordno) {
+            exitedPositions.push({ tsym: pos.tsym, qty: exitQty, trantype, norenordno: res.norenordno });
+          } else {
+            errors.push(`Exit ${pos.tsym}: ${res?.emsg || "Rejected"}`);
+          }
+        } catch (err) {
+          errors.push(`Exit ${pos.tsym}: ${err?.message || "Failed"}`);
+        }
+      }
+
+      return NextResponse.json({
+        ok: errors.length === 0,
+        cancelledOrders,
+        exitedPositions,
+        errors,
+      });
     }
 
     return NextResponse.json({ ok: false, error: `Unknown action: ${action}` }, { status: 400 });

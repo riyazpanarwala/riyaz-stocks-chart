@@ -110,6 +110,26 @@ export function OrderConfirmModal({
               </div>
               <div style={{ fontSize: 10, color: C.muted }}>
                 Bid ₹{(selection.quote?.bid || 0).toFixed(1)} / Ask ₹{(selection.quote?.ask || 0).toFixed(1)}
+                {selection.quote?.bid > 0 && selection.quote?.ask >= selection.quote.bid && (() => {
+                  const mid = (selection.quote.bid + selection.quote.ask) / 2;
+                  const spPct = mid > 0 ? ((selection.quote.ask - selection.quote.bid) / mid) * 100 : 0;
+                  const spColor = spPct <= 0.5 ? C.green : spPct <= 1.5 ? C.yellow : C.red;
+                  return (
+                    <span
+                      style={{
+                        marginLeft: 5,
+                        padding: "0 4px",
+                        borderRadius: 3,
+                        fontSize: 9,
+                        fontWeight: 700,
+                        color: spColor,
+                        background: spPct > 1.5 ? "#2d1212" : spPct > 0.5 ? "#2d2200" : "#052e16",
+                      }}
+                    >
+                      Spread {spPct.toFixed(2)}%
+                    </span>
+                  );
+                })()}
               </div>
             </div>
           </div>

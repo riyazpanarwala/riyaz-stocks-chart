@@ -27,6 +27,7 @@ import { PositionPanel } from "./ui/PositionPanel.jsx";
 // ── UI components ─────────────────────────────────────────────
 import { SymbolPicker }       from "./ui/SymbolPicker.jsx";
 import { ShoonyaAuthControl } from "./ui/ShoonyaAuthControl.jsx";
+import { MultiIndexStrip }    from "./ui/MultiIndexStrip.jsx";
 import { SignalBanner, ZoneBadges, RefreshCountdown, DataStaleWarning, LoadingSkeleton, ErrorPanel } from "./ui/StatusComponents.jsx";
 import { BreakoutActionCard } from "./ui/BreakoutActionCard.jsx";
 import { OIChart, DeltaOIChart } from "./ui/Charts.jsx";
@@ -170,6 +171,7 @@ export default function App({ initialSymbol = null }) {
     dataSource,
     isWsConnected,
     wsStatus,
+    wsHealth,
   } = useOptionChain(instrument, selectedExpiry);
   const candles = useSignalCandles(instrument, signalInterval, {
     spot: rawData?.underlyingValue,
@@ -315,6 +317,13 @@ export default function App({ initialSymbol = null }) {
   return (
     <div style={{ background: C.bg, minHeight: "100vh", color: C.text, fontFamily: "'IBM Plex Mono',monospace" }}>
       <div style={{ maxWidth: 1200, margin: "0 auto", padding: "12px 12px 24px" }}>
+
+        {/* Live Multi-Index Quick-Switch Strip (Shoonya WS) */}
+        <MultiIndexStrip
+          enabled={dataSource === "shoonya"}
+          activeSymbol={instrument.symbol}
+          onSelectInstrument={handleSymbolChange}
+        />
 
         {/* ═══ TOP BAR ══════════════════════════════════════ */}
         <div style={{ marginBottom: 12 }}>
@@ -513,7 +522,7 @@ export default function App({ initialSymbol = null }) {
               title={
                 dataSource === "shoonya"
                   ? (isWsConnected
-                      ? "Streaming live ticks via Shoonya WebSocket"
+                      ? `Streaming live ticks via Shoonya WebSocket · ${wsHealth?.ticksPerMin ?? 0} ticks/min${wsHealth?.lastTickAt ? ` · last tick ${Math.max(0, Math.round((now - wsHealth.lastTickAt) / 1000))}s ago` : ""}`
                       : `Shoonya WebSocket: ${wsStatus}`)
                   : "Shoonya offline or unconfigured. Operating on NSE fallback with 30s auto-refresh."
               }
@@ -644,6 +653,7 @@ export default function App({ initialSymbol = null }) {
               marketOpen={mktStatus?.open}
               expiry={activeExpiry}
               isCommodity={isCommodity}
+              isShoonya={dataSource === "shoonya"}
             />
             {sig && <ZoneBadges sig={sig} />}
             {straddleInfo && <StraddleBanner straddleInfo={straddleInfo} lotSize={instrument.lot} />}

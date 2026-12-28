@@ -5,12 +5,64 @@ import { pendingFillReducer, recordPendingFill } from "../utils/positionTracking
 
 const MAX_HOLD_MINS = 40;
 
-export function PositionPanel({ sig, exitSignal = sig, storageKey, rows, spot, timestamp, now = Date.now(), marketOpen, expiry, isCommodity = false }) {
+export function PositionPanel({ sig, exitSignal = sig, storageKey, rows, spot, timestamp, now = Date.now(), marketOpen, expiry, isCommodity = false, isShoonya = false }) {
   const [fill, setFill] = useState("");
   const [cost, setCost] = useState("0");
   const [position, setPosition] = useState(null);
   const [message, setMessage] = useState("");
   const [pendingFill, updatePendingFill] = useReducer(pendingFillReducer, null);
+  const [exitAllOpen, setExitAllOpen] = useState(false);
+  const [exitAllLoading, setExitAllLoading] = useState(false);
+  const [exitAllData, setExitAllData] = useState(null); // { positions, pendingOrders }
+  const [exitAllSubmitting, setExitAllSubmitting] = useState(false);
+
+  const openExitAllModal = async () => {
+    setExitAllOpen(true);
+    setExitAllLoading(true);
+    setExitAllData(null);
+    setMessage("");
+    try {
+      const res = await fetch("/api/shoonya-order?action=open-options", { cache: "no-store" });
+      const json = await res.json();
+      if (!res.ok || !json?.ok) {
+        setMessage(`⚠️ ${json?.error || "Could not load Shoonya open option positions."}`);
+        setExitAllOpen(false);
+      } else {
+        setExitAllData({ positions: json.positions || [], pendingOrders: json.pendingOrders || [] });
+      }
+    } catch (err) {
+      setMessage(`⚠️ ${err?.message || "Failed to fetch open positions."}`);
+      setExitAllOpen(false);
+    } finally {
+      setExitAllLoading(false);
+    }
+  };
+
+  const confirmExitAll = async () => {
+    if (exitAllSubmitting) return;
+    setExitAllSubmitting(true);
+    try {
+      const res = await fetch("/api/shoonya-order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "exit-all" }),
+      });
+      const json = await res.json();
+      const cancelledCount = json?.cancelledOrders?.length ?? 0;
+      const exitedCount = json?.exitedPositions?.length ?? 0;
+      const errCount = json?.errors?.length ?? 0;
+      setMessage(
+        errCount > 0
+          ? `⚠️ Cancelled ${cancelledCount} SL order(s), exited ${exitedCount} position(s). Errors: ${json.errors.join("; ")}`
+          : `✅ Cancelled ${cancelledCount} SL order(s) and exited ${exitedCount} option position(s) at market.`
+      );
+      setExitAllOpen(false);
+    } catch (err) {
+      setMessage(`⚠️ Exit All failed: ${err?.message || "Network error"}`);
+    } finally {
+      setExitAllSubmitting(false);
+    }
+  };
 
   useEffect(() => {
     if (position) updatePendingFill({ type: "clear" });
@@ -66,11 +118,32 @@ export function PositionPanel({ sig, exitSignal = sig, storageKey, rows, spot, t
     <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12, marginBottom: 12, fontSize: 12 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
         <b>Position & Exit Tracker (Max 40-Min Intraday Hold)</b>
-        {position && (
-          <span style={{ fontSize: 11, color: timerColor, fontWeight: 700 }}>
-            ⏱️ Held: {elapsedMins}m / {MAX_HOLD_MINS}m ({remainingMins}m left)
-          </span>
-        )}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {position && (
+            <span style={{ fontSize: 11, color: timerColor, fontWeight: 700 }}>
+              ⏱️ Held: {elapsedMins}m / {MAX_HOLD_MINS}m ({remainingMins}m left)
+            </span>
+          )}
+          {isShoonya && (
+            <button
+              type="button"
+              onClick={openExitAllModal}
+              title="Cancel all pending option SL orders and market-exit all open Shoonya option positions (equity holdings untouched)"
+              style={{
+                padding: "3px 9px",
+                borderRadius: 5,
+                border: `1px solid ${C.red}88`,
+                background: "#2d1212",
+                color: C.red,
+                fontSize: 10,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              🛑 Exit All Options
+            </button>
+          )}
+        </div>
       </div>
 
       <div style={{ color: C.muted, marginTop: 4, fontSize: 11 }}>
@@ -179,6 +252,98 @@ export function PositionPanel({ sig, exitSignal = sig, storageKey, rows, spot, t
       <div style={{ color: C.muted, marginTop: 6, fontSize: 10 }}>
         Preview risk/reward includes estimated round-trip fees (1% of ask, min ₹2/unit) and Black-Scholes delta. Recorded-fill risk/reward uses the fees you enter. Underlying invalidation also triggers an exit. Exit at the first target, stop, confirmed reversal, 40-min hold limit, or 15:20 IST. Recorded fills are saved in this browser tab’s session.
       </div>
+
+      {exitAllOpen && (
+        <div style={{
+          position: "fixed", inset: 0, zIndex: 9999,
+          background: "rgba(0,0,0,0.72)", backdropFilter: "blur(3px)",
+          display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
+        }}>
+          <div style={{
+            width: "100%", maxWidth: 440,
+            background: C.surface, border: `1px solid ${C.red}`,
+            borderRadius: 10, padding: 16, fontSize: 11,
+            boxShadow: "0 20px 50px rgba(0,0,0,0.65)",
+          }}>
+            <div style={{ fontSize: 14, fontWeight: 800, color: C.red, marginBottom: 6 }}>
+              🛑 Confirm Exit All Option Positions
+            </div>
+            <div style={{ color: C.muted, marginBottom: 10 }}>
+              Cancels pending option SL orders first, then squares off open NFO/BFO/MCX option positions at market. Equity holdings are untouched.
+            </div>
+
+            {exitAllLoading ? (
+              <div style={{ color: C.blue, padding: "12px 0" }}>Loading Shoonya PositionBook & OrderBook…</div>
+            ) : exitAllData ? (
+              <div style={{ background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 6, padding: 10, marginBottom: 12 }}>
+                <div style={{ fontWeight: 700, color: C.text, marginBottom: 4 }}>
+                  Open Option Positions ({exitAllData.positions.length})
+                </div>
+                {exitAllData.positions.length === 0 ? (
+                  <div style={{ color: C.muted, marginBottom: 8 }}>No open option positions found.</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 3, marginBottom: 8 }}>
+                    {exitAllData.positions.map((p) => (
+                      <div key={`${p.exch}|${p.tsym}|${p.prd}`} style={{ display: "flex", justifyContent: "space-between", color: C.text }}>
+                        <span>{p.tsym} ({p.prd})</span>
+                        <b style={{ color: p.netqty > 0 ? C.green : C.red }}>{p.netqty > 0 ? `LONG ${p.netqty}` : `SHORT ${Math.abs(p.netqty)}`}</b>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ fontWeight: 700, color: C.text, marginBottom: 4 }}>
+                  Pending Option Orders to Cancel ({exitAllData.pendingOrders.length})
+                </div>
+                {exitAllData.pendingOrders.length === 0 ? (
+                  <div style={{ color: C.muted }}>No pending option orders.</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+                    {exitAllData.pendingOrders.map((o) => (
+                      <div key={o.norenordno} style={{ display: "flex", justifyContent: "space-between", color: C.muted }}>
+                        <span>{o.tsym} #{o.norenordno}</span>
+                        <span>{o.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+              <button
+                type="button"
+                disabled={exitAllSubmitting}
+                onClick={() => setExitAllOpen(false)}
+                style={{
+                  padding: "6px 12px", borderRadius: 6, border: `1px solid ${C.border}`,
+                  background: "transparent", color: C.text, cursor: "pointer", fontSize: 11,
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  exitAllLoading ||
+                  exitAllSubmitting ||
+                  !exitAllData ||
+                  (exitAllData.positions.length === 0 && exitAllData.pendingOrders.length === 0)
+                }
+                onClick={confirmExitAll}
+                style={{
+                  padding: "6px 14px", borderRadius: 6, border: 0,
+                  background: C.red, color: "#fff", fontWeight: 700,
+                  cursor: exitAllSubmitting ? "wait" : "pointer", fontSize: 11,
+                  opacity: exitAllLoading || !exitAllData || (exitAllData.positions.length === 0 && exitAllData.pendingOrders.length === 0) ? 0.5 : 1,
+                }}
+              >
+                {exitAllSubmitting ? "Exiting…" : "Confirm Exit All"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
