@@ -44,7 +44,33 @@ import { ExpiryGammaWatch } from "./ui/ExpiryGammaWatch.jsx";
 import { IVChangeTracker, OITimeline } from "./ui/ChainHistoryPanels.jsx";
 import { MockTradingPanel } from "./ui/MockTradingPanel.jsx";
 import { OrderConfirmModal } from "./ui/OrderConfirmModal.jsx";
+import { PayoffBuilder } from "./ui/PayoffBuilder.jsx";
 import OptionPremiumChart from "./ui/OptionPremiumChart.jsx";
+
+function getDteBadge(expiryStr, nowMs) {
+  if (!expiryStr || typeof expiryStr !== "string") return null;
+  const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(expiryStr.trim());
+  const MONTHS = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
+  let expiryCloseMs = NaN;
+  if (m && MONTHS[m[2].toUpperCase()] !== undefined) {
+    // 15:30 IST = 10:00 UTC
+    expiryCloseMs = Date.UTC(Number(m[3]), MONTHS[m[2].toUpperCase()], Number(m[1]), 10, 0, 0);
+  } else {
+    const parsed = Date.parse(expiryStr);
+    if (Number.isFinite(parsed)) expiryCloseMs = parsed;
+  }
+  if (!Number.isFinite(expiryCloseMs)) return null;
+  const diffMs = expiryCloseMs - nowMs;
+  if (diffMs <= 0) return { label: "Expired", color: C.red, bg: "#2d1212" };
+  const totalMins = Math.floor(diffMs / 60_000);
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+  const label = days > 0 ? `${days}d ${hours}h left` : `${hours}h ${mins}m left`;
+  const color = days === 0 ? C.red : days <= 2 ? C.yellow : C.purple;
+  const bg = days === 0 ? "#2d1212" : days <= 2 ? "#2d2200" : "#1a0a1a";
+  return { label, color, bg };
+}
 
 // ─── Tab definition ───────────────────────────────────────────
 
@@ -457,7 +483,7 @@ export default function App({ initialSymbol = null }) {
 
             <div style={{ marginLeft: "auto" }}>
               {loading   ? <span style={{ fontSize: 10, color: C.blue }}>● Loading…</span>
-             : fetchedAt ? <RefreshCountdown fetchedAt={fetchedAt} timestamp={error ? null : rawData?.timestamp} now={now} />
+             : fetchedAt ? <RefreshCountdown fetchedAt={fetchedAt} timestamp={error ? null : rawData?.timestamp} now={now} marketOpen={Boolean(mktStatus?.open && !error)} />
              : null}
             </div>
           </div>
@@ -606,11 +632,32 @@ export default function App({ initialSymbol = null }) {
             <span style={{ fontSize: 10, background: C.surface2, color: C.muted, padding: "2px 8px", borderRadius: 4 }}>
               Lot size: <b style={{ color: C.text }}>{instrument.lot}</b>
             </span>
-            {activeExpiry && (
-              <span style={{ fontSize: 10, background: "#1a0a1a", color: C.purple, padding: "2px 8px", borderRadius: 4 }}>
-                Expiry: {activeExpiry}
-              </span>
-            )}
+            {activeExpiry && (() => {
+              const dte = getDteBadge(activeExpiry, now);
+              return (
+                <>
+                  <span style={{ fontSize: 10, background: "#1a0a1a", color: C.purple, padding: "2px 8px", borderRadius: 4 }}>
+                    Expiry: {activeExpiry}
+                  </span>
+                  {dte && (
+                    <span
+                      title="Time remaining until expiry close (15:30 IST)"
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        background: dte.bg,
+                        color: dte.color,
+                        border: `1px solid ${dte.color}44`,
+                        padding: "2px 8px",
+                        borderRadius: 4,
+                      }}
+                    >
+                      ⏳ {dte.label}
+                    </span>
+                  )}
+                </>
+              );
+            })()}
             {scalpMode && (
               <span style={{ fontSize: 10, background: "#2d2200", color: C.yellow, padding: "2px 8px", borderRadius: 4 }}>
                 Showing ±{activeRange} points from current price
@@ -670,6 +717,7 @@ export default function App({ initialSymbol = null }) {
               <Tab id="trend"    label="🎯 Max Pain & PCR" activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="cpdiff"   label="⚖️ ATM ±5 Diff"    activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="table"    label="Strike Table"       activeTab={activeTab} setActiveTab={setActiveTab} />
+              <Tab id="payoff"   label="📐 Payoff"          activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="inst"     label="🧠 Smart Money"    activeTab={activeTab} setActiveTab={setActiveTab} />
               {instrument.symbol === "NIFTY" && (
                 <Tab id="nextday"  label="🔮 3:15 Next-Day Setup" activeTab={activeTab} setActiveTab={setActiveTab} />
@@ -770,6 +818,14 @@ export default function App({ initialSymbol = null }) {
                       now={now}
                       onOpenChart={handleOpenStrikeChart}
                       onOpenOrder={dataSource === "shoonya" ? liveOrder.openConfirmForStrike : null}
+                    />
+                  )}
+                  {activeTab === "payoff"  && (
+                    <PayoffBuilder
+                      rows={rows}
+                      spot={underlyingValue}
+                      atm={atm}
+                      lotSize={instrument.lot}
                     />
                   )}
                   {activeTab === "inst"    && (

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CartesianGrid,
+  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -121,6 +122,9 @@ export default function OptionPremiumChart({
   const [selectedExpiry, setSelectedExpiry] = useState(() => activeExpiry || null);
   const [interval, setInterval] = useState("5m");
   const [chartType, setChartType] = useState("candle"); // "candle" | "line"
+  const [compareMode, setCompareMode] = useState(false);
+  const [oppData, setOppData] = useState(null);
+  const [oppLoading, setOppLoading] = useState(false);
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -396,6 +400,52 @@ export default function OptionPremiumChart({
   useEffect(() => {
     load();
   }, [load]);
+
+  // Fetch opposite leg (CE ↔ PE) when side-by-side comparison overlay is enabled
+  useEffect(() => {
+    if (!compareMode) {
+      setOppData(null);
+      return;
+    }
+    let cancelled = false;
+    const oppType = optionType === "CE" ? "PE" : "CE";
+    setOppLoading(true);
+    const params = new URLSearchParams({
+      symbol: activeSymbol,
+      strike: String(selectedStrike),
+      optionType: oppType,
+      interval,
+    });
+    if (selectedExpiry) params.set("expiry", selectedExpiry);
+    fetch(`/api/option-premium?${params.toString()}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled) setOppData(json?.candles?.length ? json : null);
+      })
+      .catch(() => {
+        if (!cancelled) setOppData(null);
+      })
+      .finally(() => {
+        if (!cancelled) setOppLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [compareMode, activeSymbol, selectedStrike, optionType, selectedExpiry, interval]);
+
+  const compareSeries = useMemo(() => {
+    if (!compareMode || !data?.candles?.length) return [];
+    const map = new Map();
+    const ceList = optionType === "CE" ? data.candles : (oppData?.candles || []);
+    const peList = optionType === "PE" ? data.candles : (oppData?.candles || []);
+    for (const c of ceList) {
+      map.set(c.date, { date: c.date, CE: c.close, PE: null });
+    }
+    for (const p of peList) {
+      const existing = map.get(p.date) || { date: p.date, CE: null, PE: null };
+      existing.PE = p.close;
+      map.set(p.date, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => new Date(a.date) - new Date(b.date));
+  }, [compareMode, data?.candles, oppData?.candles, optionType]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -686,7 +736,7 @@ export default function OptionPremiumChart({
           >
             <button
               type="button"
-              onClick={() => setChartType("candle")}
+              onClick={() => { setCompareMode(false); setChartType("candle"); }}
               title="Candlestick Chart"
               style={{
                 border: 0,
@@ -694,15 +744,15 @@ export default function OptionPremiumChart({
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: "pointer",
-                background: chartType === "candle" ? "#14253d" : "transparent",
-                color: chartType === "candle" ? C.blue : C.muted,
+                background: chartType === "candle" && !compareMode ? "#14253d" : "transparent",
+                color: chartType === "candle" && !compareMode ? C.blue : C.muted,
               }}
             >
               🕯️ Candles
             </button>
             <button
               type="button"
-              onClick={() => setChartType("line")}
+              onClick={() => { setCompareMode(false); setChartType("line"); }}
               title="Line Chart"
               style={{
                 border: 0,
@@ -710,11 +760,28 @@ export default function OptionPremiumChart({
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: "pointer",
-                background: chartType === "line" ? "#14253d" : "transparent",
-                color: chartType === "line" ? C.blue : C.muted,
+                background: chartType === "line" && !compareMode ? "#14253d" : "transparent",
+                color: chartType === "line" && !compareMode ? C.blue : C.muted,
               }}
             >
               📈 Line
+            </button>
+            <button
+              type="button"
+              onClick={() => setCompareMode((v) => !v)}
+              title="Overlay CE and PE premiums for this strike on one chart"
+              style={{
+                border: 0,
+                borderLeft: `1px solid ${C.border}`,
+                padding: "6px 11px",
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: "pointer",
+                background: compareMode ? "#26133a" : "transparent",
+                color: compareMode ? C.purple : C.muted,
+              }}
+            >
+              ⚖️ CE vs PE
             </button>
           </div>
 
@@ -1167,6 +1234,42 @@ export default function OptionPremiumChart({
           >
             Shoonya returned no candle records for {activeSymbol} {selectedStrike} {optionType}.
           </div>
+        ) : compareMode ? (
+          oppLoading ? (
+            <div style={{ display: "flex", height: "100%", alignItems: "center", justifyContent: "center", color: C.purple, fontSize: 12 }}>
+              Loading opposite leg for {activeSymbol} {selectedStrike} CE vs PE…
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={compareSeries} margin={{ top: 12, right: 28, left: 2, bottom: 2 }}>
+                <CartesianGrid stroke={C.border} strokeDasharray="3 4" />
+                <XAxis
+                  dataKey="date"
+                  tickFormatter={timeLabel}
+                  minTickGap={40}
+                  tick={{ fill: C.muted, fontSize: 10 }}
+                  axisLine={{ stroke: C.border }}
+                  tickLine={false}
+                />
+                <YAxis
+                  domain={["auto", "auto"]}
+                  tickFormatter={(val) => `₹${val}`}
+                  width={65}
+                  tick={{ fill: C.muted, fontSize: 10 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <Legend wrapperStyle={{ fontSize: 10 }} />
+                <Tooltip
+                  labelFormatter={timeLabel}
+                  contentStyle={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, fontSize: 11 }}
+                  formatter={(value, name) => [`₹${Number(value).toFixed(2)}`, `${name} (${selectedStrike})`]}
+                />
+                <Line type="monotone" dataKey="CE" name="CE" stroke={C.green} strokeWidth={2} dot={false} connectNulls />
+                <Line type="monotone" dataKey="PE" name="PE" stroke={C.red} strokeWidth={2} dot={false} connectNulls />
+              </LineChart>
+            </ResponsiveContainer>
+          )
         ) : chartType === "candle" ? (
           <OptionCandlestickChart candles={data.candles} optionType={optionType} />
         ) : (

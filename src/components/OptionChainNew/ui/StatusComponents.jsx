@@ -217,7 +217,7 @@ export const ZoneBadges = React.memo(function ZoneBadges({ sig }) {
 
 // ─── Refresh Countdown & Latency Pill ─────────────────────────
 
-export const RefreshCountdown = React.memo(function RefreshCountdown({ fetchedAt, timestamp = null, now = Date.now() }) {
+export const RefreshCountdown = React.memo(function RefreshCountdown({ fetchedAt, timestamp = null, now = Date.now(), marketOpen = true }) {
   const [secs, setSecs] = useState(0);
 
   useEffect(() => {
@@ -234,12 +234,16 @@ export const RefreshCountdown = React.memo(function RefreshCountdown({ fetchedAt
   const marketTs = timestamp ? marketTimestamp(timestamp) : null;
   const latencySecs = Number.isFinite(marketTs) && marketTs > 0 ? Math.max(0, Math.round((now - marketTs) / 1000)) : null;
 
-  const latencyColor = latencySecs == null ? C.muted
+  const latencyColor = !marketOpen
+    ? C.muted
+    : latencySecs == null ? C.muted
     : latencySecs <= 60 ? C.green
     : latencySecs <= 120 ? C.yellow
     : C.red;
 
-  const latencyLabel = latencySecs == null ? null
+  const latencyLabel = !marketOpen
+    ? "Last close · Market closed"
+    : latencySecs == null ? null
     : latencySecs < 60 ? `${latencySecs}s ago`
     : latencySecs < 120 ? `${latencySecs}s ago (Lagging)`
     : `${Math.floor(latencySecs / 60)}m ${latencySecs % 60}s ago (Delayed)`;
@@ -248,7 +252,7 @@ export const RefreshCountdown = React.memo(function RefreshCountdown({ fetchedAt
     <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
       {latencyLabel && (
         <span
-          title={`Exchange timestamp: ${timestamp}. Calculated feed latency.`}
+          title={timestamp ? `Exchange timestamp: ${timestamp}.` : undefined}
           style={{
             fontSize: 10,
             padding: "2px 7px",
@@ -262,7 +266,7 @@ export const RefreshCountdown = React.memo(function RefreshCountdown({ fetchedAt
             gap: 4,
           }}
         >
-          <span style={{ fontSize: 7 }}>●</span> Feed: {latencyLabel}
+          <span style={{ fontSize: 7 }}>●</span> {marketOpen ? `Feed: ${latencyLabel}` : latencyLabel}
         </span>
       )}
 
