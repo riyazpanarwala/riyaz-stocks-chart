@@ -531,7 +531,7 @@ test("EMA 9/15 Strategy: 1m EMA touch-and-reject triggers BUY PUT without full c
   assert.equal(sig.tradePlan.invalidationSpot, 24560);
 });
 
-test("EMA 9/15 Strategy: Scalp mode uses 5m trend and fixed quick targets (NIFTY 25 pts, SENSEX 75 pts)", () => {
+test("EMA 9/15 Strategy: Scalp mode uses 5m trend and fixed quick targets (NIFTY 35 pts, SENSEX 105 pts)", () => {
   // 5m bullish trend
   const closes5m = Array.from({ length: 24 }, (_, i) => 24400 + i * 8);
   const candles5m = makeCandles(closes5m, 5, NOW);
@@ -560,9 +560,9 @@ test("EMA 9/15 Strategy: Scalp mode uses 5m trend and fixed quick targets (NIFTY
   assert.equal(niftyScalp.emaStrategy.mode, "scalp");
   assert.equal(niftyScalp.emaStrategy.trendIntervalMinutes, 5);
   assert.equal(niftyScalp.tradePlan.invalidationSpot, 24577);
-  assert.equal(niftyScalp.tradePlan.targetSpot, 24613); // 24588 + 25 pts
+  assert.equal(niftyScalp.tradePlan.targetSpot, 24623); // 24588 + 35 pts
 
-  // Same 1m setup but with wide SL (> 18 pts on NIFTY) -> rejected
+  // Same 1m setup but with wide SL (> 20 pts on NIFTY) -> rejected
   const wideLows = closes1m.map((c, i) => (i === closes1m.length - 1 ? 24565 : c - 1));
   const wideOpens = [...closes1m.slice(0, -1).map((c, i) => (i === 0 ? c - 1 : closes1m[i - 1])), 24570];
   const wideScalp = generateSignal(niftyRows, 24600, 1.1, 24588, {
@@ -599,7 +599,7 @@ test("EMA 9/15 Strategy: Scalp mode uses 5m trend and fixed quick targets (NIFTY
   });
   assert.equal(sensexScalp.rawSignal, "BUY CALL");
   assert.equal(sensexScalp.tradePlan.invalidationSpot, sLast - 40);
-  assert.equal(sensexScalp.tradePlan.targetSpot, sLast + 75);
+  assert.equal(sensexScalp.tradePlan.targetSpot, sLast + 105);
 });
 
 test("Strike Table Buildup: Side-aware buildup correctly differentiates CE and PE", () => {

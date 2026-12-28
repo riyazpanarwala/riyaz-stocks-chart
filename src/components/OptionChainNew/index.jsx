@@ -95,7 +95,7 @@ export default function App({ initialSymbol = null }) {
   const [instrument,     setInstrument]     = useState(() => initialSymbol ?? FO_LIST[0]);
   const [scalpMode,      setScalpMode]      = useState(false);
   const [signalInterval, setSignalInterval] = useState(5);
-  const [signalMode,     setSignalMode]     = useState("intraday");
+  const [signalMode,     setSignalMode]     = useState("scalp");
   const [activeTab,      setActiveTab]      = useState("oi");
   const [selectedExpiry, setSelectedExpiry] = useState(null);
   const isInitializedRef = useRef(false);

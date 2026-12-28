@@ -47,10 +47,10 @@ export const SCALP_TREND_INTERVAL_MINUTES = 5;
 function getScalpParams(symbol, spot) {
   const sym = String(symbol || "").toUpperCase();
   if (sym === "NIFTY") {
-    return { targetPoints: 25, maxRiskPoints: 18, minRiskPoints: 8 };
+    return { targetPoints: 35, maxRiskPoints: 20, minRiskPoints: 8 };
   }
   if (sym === "SENSEX") {
-    return { targetPoints: 75, maxRiskPoints: 50, minRiskPoints: 20 };
+    return { targetPoints: 105, maxRiskPoints: 60, minRiskPoints: 20 };
   }
   return {
     targetPoints: spot * 0.001,     // 0.10% of spot
