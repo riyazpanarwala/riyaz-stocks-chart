@@ -100,6 +100,13 @@ export function useShoonyaLiveOrder({
     if (!selection || !selection.leg?.tradingSymbol) return null;
 
     const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${selection.side}|${selection.strike}`;
+    const matchingSignalPlan =
+      !activeBreakout && sig?.contract?.strike === selection.strike
+        ? (sig?.tradePlan ?? null)
+        : null;
+    const spotStopOverride = !activeBreakout && Number.isFinite(sig?.tradePlan?.invalidationSpot)
+      ? sig.tradePlan.invalidationSpot
+      : null;
     const plan = resolveLockedPlan(null, {
       hasAction: true,
       signalKey,
@@ -109,7 +116,8 @@ export function useShoonyaLiveOrder({
       ltp: selection.ltp,
       ask: selection.ask,
       estDelta: selection.estDelta,
-      signalPlan: !activeBreakout ? sig?.tradePlan ?? null : null,
+      spotStopOverride,
+      signalPlan: matchingSignalPlan,
       now,
     });
 

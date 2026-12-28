@@ -85,6 +85,13 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
         const stored = JSON.parse(sessionStorage.getItem(storageKey) || "null");
         if (stored && stored.key === signalKey) return stored;
       } catch { /* ignore */ }
+      const matchingSignalPlan =
+        !activeBreakout && sig?.contract?.strike === recommendedStrike
+          ? (sig?.tradePlan ?? null)
+          : null;
+      const spotStopOverride = !activeBreakout && Number.isFinite(sig?.tradePlan?.invalidationSpot)
+        ? sig.tradePlan.invalidationSpot
+        : null;
       const next = resolveLockedPlan(prev, {
         hasAction,
         signalKey,
@@ -94,7 +101,8 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
         ltp,
         ask: quote.ask ?? 0,
         estDelta,
-        signalPlan: !activeBreakout ? sig?.tradePlan ?? null : null,
+        spotStopOverride,
+        signalPlan: matchingSignalPlan,
       });
       try {
         if (next) sessionStorage.setItem(storageKey, JSON.stringify(next));
@@ -104,6 +112,13 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
   }, [hasAction, signalKey, storageKey, isBull, spot, pitch, ltp, quote.ask, estDelta]);
 
   // Synchronous fallback so the very first active render has a valid plan
+  const matchingSignalPlan =
+    !activeBreakout && sig?.contract?.strike === recommendedStrike
+      ? (sig?.tradePlan ?? null)
+      : null;
+  const spotStopOverride = !activeBreakout && Number.isFinite(sig?.tradePlan?.invalidationSpot)
+    ? sig.tradePlan.invalidationSpot
+    : null;
   const plan = hasAction
     ? resolveLockedPlan(lockedPlan, {
         hasAction,
@@ -114,7 +129,8 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
         ltp,
         ask: quote.ask ?? 0,
         estDelta,
-        signalPlan: !activeBreakout ? sig?.tradePlan ?? null : null,
+        spotStopOverride,
+        signalPlan: matchingSignalPlan,
       })
     : null;
 

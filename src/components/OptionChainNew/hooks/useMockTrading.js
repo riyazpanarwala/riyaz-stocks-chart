@@ -113,6 +113,12 @@ export function useMockTrading({
     const spotStopOverride = !activeBreakout && Number.isFinite(sig?.tradePlan?.invalidationSpot)
       ? sig.tradePlan.invalidationSpot
       : null;
+    // Only reuse sig.tradePlan's option prices verbatim when the selected strike matches sig.contract.strike;
+    // otherwise (e.g. 1-ITM selected while sig.tradePlan is ATM) price SL/T1/T2 off the selected strike's own ask/ltp.
+    const matchingSignalPlan =
+      !activeBreakout && sig?.contract?.strike === recommendedStrike
+        ? (sig?.tradePlan ?? null)
+        : null;
     const plan = resolveLockedPlan(null, {
       hasAction: true,
       signalKey,
@@ -124,7 +130,7 @@ export function useMockTrading({
       estDelta,
       maxOptRiskPct,
       spotStopOverride,
-      signalPlan: !activeBreakout ? sig?.tradePlan ?? null : null,
+      signalPlan: matchingSignalPlan,
       now,
     });
 
