@@ -92,11 +92,123 @@ function fmtInr(val) {
   return `${sign}₹${abs.toLocaleString("en-IN")}`;
 }
 
+function getWorstLegSpreadPct(rows, legs) {
+  let worst = null;
+  for (const leg of legs) {
+    const row = rows.find((r) => r.strikePrice === leg.strike);
+    const l = row?.[leg.side];
+    const bid = l?.bidprice ?? 0;
+    const ask = l?.askPrice ?? 0;
+    if (bid > 0 && ask >= bid) {
+      const mid = (bid + ask) / 2;
+      const pct = mid > 0 ? ((ask - bid) / mid) * 100 : 0;
+      if (worst == null || pct > worst) worst = pct;
+    }
+  }
+  return worst;
+}
+
+function evaluatePayoffReadiness({ preset, straddleInfo, vix, marketOpen, worstSpreadPct, rrValue, sig, legs, spot }) {
+  const checks = [];
+  const regimeStatus = straddleInfo?.regime?.status || null;
+  const vixVal = vix?.value ?? 0;
+  const vixPct = vix?.percentChange ?? 0;
+
+  if (!marketOpen) {
+    checks.push({ ok: false, level: "warn", label: "Market closed", detail: "Showing last close prices — re-check live after 9:15 AM IST." });
+  } else {
+    checks.push({ ok: true, level: "pass", label: "Market live", detail: "Live Shoonya option chain prices active." });
+  }
+
+  if (preset === "long-straddle") {
+    if (regimeStatus === "EXPANDING") {
+      checks.push({ ok: true, level: "pass", label: "Volatility Expanding", detail: "Straddle premium is rising — favorable for Long Straddle." });
+    } else if (regimeStatus === "DECAYING") {
+      checks.push({ ok: false, level: "fail", label: "Theta Crush active", detail: "Straddle premium is decaying — avoid buying a straddle in chop." });
+    } else {
+      checks.push({ ok: false, level: "warn", label: "Premium Balanced", detail: "Wait for volatility expansion or a tight breakout trigger." });
+    }
+
+    if (vixVal > 0) {
+      if (vixPct >= 5) {
+        checks.push({ ok: false, level: "fail", label: `VIX spiked (${vixPct > 0 ? "+" : ""}${vixPct.toFixed(1)}%)`, detail: "IV already jumped sharply — risk of IV crush." });
+      } else if (vixVal <= 15) {
+        checks.push({ ok: true, level: "pass", label: `Calm VIX (${vixVal.toFixed(2)})`, detail: "Relatively low IV — cheaper straddle entry." });
+      } else {
+        checks.push({ ok: false, level: "warn", label: `Elevated VIX (${vixVal.toFixed(2)})`, detail: "Straddle is pricier — needs a bigger move to break even." });
+      }
+    }
+  } else if (preset === "iron-condor" || preset === "short-straddle") {
+    if (regimeStatus === "DECAYING") {
+      checks.push({ ok: true, level: "pass", label: "Theta Crush active", detail: "Premiums decaying — favorable for non-directional selling." });
+    } else if (regimeStatus === "EXPANDING") {
+      checks.push({ ok: false, level: "fail", label: "Volatility Expanding", detail: "Sharp move underway — avoid selling into expansion." });
+    } else {
+      checks.push({ ok: true, level: "pass", label: "Premium Balanced", detail: "Calm environment supports theta decay strategies." });
+    }
+
+    if (vixVal > 0) {
+      if (vixPct >= 5) {
+        checks.push({ ok: false, level: "fail", label: `VIX jumping (+${vixPct.toFixed(1)}%)`, detail: "Avoid entering short premium during a VIX spike." });
+      } else {
+        checks.push({ ok: true, level: "pass", label: `Stable VIX (${vixVal.toFixed(2)})`, detail: "No sharp IV spike detected." });
+      }
+    }
+  } else if (preset === "bull-call" || preset === "bear-put") {
+    const wantBull = preset === "bull-call";
+    const soldLeg = legs.find((l) => l.action === "SELL");
+    const wallOk = soldLeg && spot > 0
+      ? (wantBull ? soldLeg.strike > spot : soldLeg.strike < spot)
+      : true;
+
+    if (rrValue != null) {
+      if (rrValue >= 1.5) {
+        checks.push({ ok: true, level: "pass", label: `Good R:R (1 : ${rrValue.toFixed(2)})`, detail: "Reward comfortably exceeds risk." });
+      } else if (rrValue >= 1.0) {
+        checks.push({ ok: false, level: "warn", label: `Moderate R:R (1 : ${rrValue.toFixed(2)})`, detail: "Consider widening the spread or shifting the sold strike." });
+      } else {
+        checks.push({ ok: false, level: "fail", label: `Weak R:R (1 : ${rrValue.toFixed(2)})`, detail: "Risk exceeds max profit — look for a better strike pair." });
+      }
+    }
+    checks.push({
+      ok: wallOk,
+      level: wallOk ? "pass" : "warn",
+      label: wallOk ? "Sold strike beyond spot" : "Spot past sold strike",
+      detail: wallOk ? "Spot has room to move toward the sold strike." : "Spot has already crossed the short leg strike.",
+    });
+    if (sig?.rawSignal === (wantBull ? "BUY CALL" : "BUY PUT")) {
+      checks.push({ ok: true, level: "pass", label: "Matches live signal", detail: `Main signal also shows ${sig.rawSignal}.` });
+    }
+  }
+
+  if (worstSpreadPct != null) {
+    if (worstSpreadPct <= 0.5) {
+      checks.push({ ok: true, level: "pass", label: `Tight liquidity (${worstSpreadPct.toFixed(2)}%)`, detail: "Low slippage across selected legs." });
+    } else if (worstSpreadPct <= 1.5) {
+      checks.push({ ok: false, level: "warn", label: `Moderate spread (${worstSpreadPct.toFixed(2)}%)`, detail: "Use limit orders when entering." });
+    } else {
+      checks.push({ ok: false, level: "fail", label: `Wide spread (${worstSpreadPct.toFixed(2)}%)`, detail: "Illiquid leg detected — avoid market orders." });
+    }
+  }
+
+  const fails = checks.filter((c) => c.level === "fail").length;
+  const warns = checks.filter((c) => c.level === "warn").length;
+  let verdict = { label: "FAVORABLE", color: C.green, bg: "#052e16", border: "#14532d" };
+  if (fails > 0) verdict = { label: "AVOID / WAIT", color: C.red, bg: "#2d1212", border: "#7f1d1d" };
+  else if (warns > 0) verdict = { label: "CAUTION", color: C.yellow, bg: "#2d2200", border: "#713f12" };
+
+  return { verdict, checks };
+}
+
 export const PayoffBuilder = React.memo(function PayoffBuilder({
   rows = [],
   spot = 0,
   atm = 0,
   lotSize = 1,
+  straddleInfo = null,
+  vix = null,
+  marketOpen = false,
+  sig = null,
 }) {
   const strikes = useMemo(
     () => rows.map((r) => r.strikePrice).filter((s) => Number.isFinite(s)).sort((a, b) => a - b),
@@ -209,9 +321,10 @@ export const PayoffBuilder = React.memo(function PayoffBuilder({
       }
     }
 
-    const rr = !unlimitedProfit && !unlimitedLoss && minVal < 0
-      ? (maxVal / Math.abs(minVal)).toFixed(2)
+    const rrNum = !unlimitedProfit && !unlimitedLoss && minVal < 0
+      ? maxVal / Math.abs(minVal)
       : null;
+    const rr = rrNum != null ? rrNum.toFixed(2) : null;
 
     // Gradient zero offset for green above 0 / red below 0
     const range = maxVal - minVal;
@@ -224,6 +337,8 @@ export const PayoffBuilder = React.memo(function PayoffBuilder({
       maxLoss: unlimitedLoss ? "Unlimited" : fmtInr(minVal),
       breakevens,
       rr: rr ? `1 : ${rr}` : "—",
+      rrNum,
+      worstSpreadPct: getWorstLegSpreadPct(rows, resolvedLegs),
       netPremium: resolvedLegs.reduce(
         (sum, l) => sum + (l.action === "BUY" ? -1 : 1) * l.premium * l.lots * lotSize,
         0,
@@ -232,6 +347,21 @@ export const PayoffBuilder = React.memo(function PayoffBuilder({
       lowSlope,
     };
   }, [legs, strikes, rows, spot, lotSize]);
+
+  const readiness = useMemo(() => {
+    if (!analysis) return null;
+    return evaluatePayoffReadiness({
+      preset: activePreset,
+      straddleInfo,
+      vix,
+      marketOpen,
+      worstSpreadPct: analysis.worstSpreadPct,
+      rrValue: analysis.rrNum,
+      sig,
+      legs: analysis.resolvedLegs,
+      spot,
+    });
+  }, [analysis, activePreset, straddleInfo, vix, marketOpen, sig, spot]);
 
   if (!strikes.length) {
     return (
@@ -299,6 +429,46 @@ export const PayoffBuilder = React.memo(function PayoffBuilder({
         >
           <b style={{ color: C.blue }}>💡 When to use ({PRESET_INFO[activePreset].title}):</b>{" "}
           <span style={{ color: C.muted }}>{PRESET_INFO[activePreset].when}</span>
+        </div>
+      )}
+
+      {/* Live Readiness Checklist (Read-Only) */}
+      {readiness && (
+        <div
+          style={{
+            background: readiness.verdict.bg,
+            border: `1px solid ${readiness.verdict.border}`,
+            borderRadius: 8,
+            padding: "9px 12px",
+            marginBottom: 12,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+            <span style={{ fontSize: 10, fontWeight: 700, color: C.text, letterSpacing: 0.4 }}>
+              LIVE CONDITIONS CHECKLIST (Read-Only · Not Auto-Trade)
+            </span>
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 800,
+                color: readiness.verdict.color,
+                padding: "2px 8px",
+                borderRadius: 4,
+                border: `1px solid ${readiness.verdict.color}55`,
+                background: C.bg,
+              }}
+            >
+              {readiness.verdict.label}
+            </span>
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", fontSize: 10 }}>
+            {readiness.checks.map((c, idx) => (
+              <span key={idx} title={c.detail} style={{ color: c.level === "pass" ? C.green : c.level === "fail" ? C.red : C.yellow, cursor: "help" }}>
+                {c.level === "pass" ? "✓" : c.level === "fail" ? "✕" : "⚠"} <b>{c.label}</b>
+                <span style={{ color: C.muted }}> — {c.detail}</span>
+              </span>
+            ))}
+          </div>
         </div>
       )}
 

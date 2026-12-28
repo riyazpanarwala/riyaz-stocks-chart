@@ -826,6 +826,10 @@ export default function App({ initialSymbol = null }) {
                       spot={underlyingValue}
                       atm={atm}
                       lotSize={instrument.lot}
+                      straddleInfo={straddleInfo}
+                      vix={rawData?.vix || null}
+                      marketOpen={Boolean(mktStatus?.open && !error)}
+                      sig={sig}
                     />
                   )}
                   {activeTab === "inst"    && (
