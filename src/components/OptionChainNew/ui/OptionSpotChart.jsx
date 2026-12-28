@@ -566,12 +566,12 @@ export const OptionSpotChart = React.memo(function OptionSpotChart({
 
           {distToRes != null && (
             <span style={{ marginLeft: "auto", color: C.red }}>
-              Gap to Ceiling: <b>+{Math.round(distToRes)} pts</b>
+              Gap to Ceiling: <b>{distToRes >= 0 ? "+" : ""}{Math.round(distToRes)} pts</b>
             </span>
           )}
           {distToSup != null && (
             <span style={{ color: C.green }}>
-              Gap to Floor: <b>-{Math.round(distToSup)} pts</b>
+              Gap to Floor: <b>{distToSup >= 0 ? `-${Math.round(distToSup)}` : `+${Math.abs(Math.round(distToSup))}`} pts</b>
             </span>
           )}
         </div>

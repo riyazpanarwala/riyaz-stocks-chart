@@ -309,7 +309,7 @@ export default function App({ initialSymbol = null }) {
 
   // FIX #6: guard distToRes/distToSup (now number|null) in footer display.
   const fmtFooterDist = (val, prefix) =>
-    val != null && Number.isFinite(val) ? `${prefix}${val}` : "—";
+    val != null && Number.isFinite(val) ? `${prefix}${Math.round(val)}` : "—";
 
   return (
     <div style={{ background: C.bg, minHeight: "100vh", color: C.text, fontFamily: "'IBM Plex Mono',monospace" }}>
