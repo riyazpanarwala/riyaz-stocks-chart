@@ -73,6 +73,10 @@ function getStrikeStep(symbol, spot) {
   return 2.5;
 }
 
+function isShoonyaAuthError(message = "") {
+  return /session|expired|invalid.*token|invalid.*key|unauthorized|auth/i.test(String(message));
+}
+
 export async function GET(request) {
   const uid = process.env.SHOONYA_UID?.trim();
   const accessToken = process.env.SHOONYA_ACCESS_TOKEN?.trim();
@@ -80,7 +84,7 @@ export async function GET(request) {
   // If Shoonya credentials are not present, trigger immediate client fallback to NSE
   if (!uid || !accessToken) {
     return NextResponse.json(
-      { ok: false, fallback: true, error: "Shoonya credentials not configured in .env." },
+      { ok: false, fallback: true, authExpired: false, shoonyaStatus: "missing", error: "Shoonya credentials not configured in .env." },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   }
@@ -167,6 +171,7 @@ export async function GET(request) {
     let approxCenter = underlyingValue > 0 ? Math.round(underlyingValue / searchStep) * searchStep : null;
 
     let searchResults = [];
+    let lastSearchError = "";
     if (approxCenter) {
       try {
         const res = await callShoonya("SearchScrip", {
@@ -176,8 +181,11 @@ export async function GET(request) {
         }, accessToken, 8000);
         if (res?.stat === "Ok" && Array.isArray(res.values)) {
           searchResults = res.values;
+        } else if (res?.emsg) {
+          lastSearchError = res.emsg;
         }
       } catch (err) {
+        lastSearchError = err.message;
         console.warn(`[shoonya-chain] SearchScrip with strike failed:`, err.message);
       }
     }
@@ -191,12 +199,21 @@ export async function GET(request) {
       }, accessToken, 8000);
       if (fallbackSearch?.stat === "Ok" && Array.isArray(fallbackSearch.values)) {
         searchResults = fallbackSearch.values;
+      } else if (fallbackSearch?.emsg) {
+        lastSearchError = fallbackSearch.emsg;
       }
     }
 
     if (searchResults.length === 0) {
+      const expired = isShoonyaAuthError(lastSearchError);
       return NextResponse.json(
-        { ok: false, fallback: true, error: `No active option contracts found on Shoonya for ${cleanSymbol} (${exch}).` },
+        {
+          ok: false,
+          fallback: true,
+          authExpired: expired,
+          shoonyaStatus: expired ? "expired" : "unavailable",
+          error: lastSearchError || `No active option contracts found on Shoonya for ${cleanSymbol} (${exch}).`,
+        },
         { status: 200 },
       );
     }
@@ -259,8 +276,15 @@ export async function GET(request) {
     }, accessToken, 10000);
 
     if (chainRes?.stat !== "Ok" || !Array.isArray(chainRes.values) || chainRes.values.length === 0) {
+      const expired = isShoonyaAuthError(chainRes?.emsg);
       return NextResponse.json(
-        { ok: false, fallback: true, error: chainRes?.emsg || "Shoonya GetOptionChain returned no contracts." },
+        {
+          ok: false,
+          fallback: true,
+          authExpired: expired,
+          shoonyaStatus: expired ? "expired" : "unavailable",
+          error: chainRes?.emsg || "Shoonya GetOptionChain returned no contracts.",
+        },
         { status: 200 },
       );
     }
@@ -417,9 +441,16 @@ export async function GET(request) {
       { headers: { "Cache-Control": "private, no-store" } },
     );
   } catch (error) {
+    const expired = isShoonyaAuthError(error.message);
     console.error("[shoonya-chain] Request failed, signalling fallback:", error.message);
     return NextResponse.json(
-      { ok: false, fallback: true, error: error.message || "Failed to load option chain from Shoonya." },
+      {
+        ok: false,
+        fallback: true,
+        authExpired: expired,
+        shoonyaStatus: expired ? "expired" : "unavailable",
+        error: error.message || "Failed to load option chain from Shoonya.",
+      },
       { status: 200, headers: { "Cache-Control": "no-store" } },
     );
   }

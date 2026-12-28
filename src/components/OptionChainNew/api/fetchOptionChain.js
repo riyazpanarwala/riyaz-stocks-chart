@@ -16,7 +16,7 @@ import { isolateExpiry } from "../utils/tradeRules.js";
  * Returns null if Shoonya is unconfigured, returned fallback flag, or failed.
  */
 async function fetchShoonyaOptionChain(instrument, selectedExpiry) {
-  if (typeof window === "undefined") return null;
+  if (typeof window === "undefined") return { data: null, authExpired: false, shoonyaStatus: "unavailable" };
 
   try {
     const url = new URL("/api/shoonya-chain", window.location.origin);
@@ -31,16 +31,20 @@ async function fetchShoonyaOptionChain(instrument, selectedExpiry) {
       signal: AbortSignal.timeout(12_000),
     });
 
-    if (!res.ok) return null;
+    if (!res.ok) return { data: null, authExpired: false, shoonyaStatus: "unavailable" };
     const json = await res.json();
 
     if (json?.ok && json.source === "shoonya" && Array.isArray(json.displayData) && json.displayData.length > 0) {
-      return json;
+      return { data: json, authExpired: false, shoonyaStatus: "connected" };
     }
-    return null;
+    return {
+      data: null,
+      authExpired: Boolean(json?.authExpired),
+      shoonyaStatus: json?.shoonyaStatus || (json?.authExpired ? "expired" : "unavailable"),
+    };
   } catch (err) {
     console.warn(`[fetchOptionChain] Shoonya attempt failed for ${instrument.symbol}, falling back to NSE:`, err.message);
-    return null;
+    return { data: null, authExpired: false, shoonyaStatus: "unavailable" };
   }
 }
 
@@ -57,7 +61,7 @@ async function fetchShoonyaOptionChain(instrument, selectedExpiry) {
  */
 export async function fetchOptionChain(instrument, selectedExpiry = null) {
   // ── 1. Attempt Primary: Shoonya API ───────────────────────
-  const shoonyaData = await fetchShoonyaOptionChain(instrument, selectedExpiry);
+  const { data: shoonyaData, authExpired: shoonyaAuthExpired, shoonyaStatus } = await fetchShoonyaOptionChain(instrument, selectedExpiry);
   if (shoonyaData) {
     return shoonyaData;
   }
@@ -100,6 +104,8 @@ export async function fetchOptionChain(instrument, selectedExpiry = null) {
 
     return {
       source: "nse",
+      shoonyaAuthExpired,
+      shoonyaStatus,
       timestamp: rec.timestamp ?? null,
       expiry: chain.expiry,
       expiries: chain.expiries,
@@ -120,6 +126,8 @@ export async function fetchOptionChain(instrument, selectedExpiry = null) {
 
   return {
     source: "nse",
+    shoonyaAuthExpired,
+    shoonyaStatus,
     timestamp: json.timestamp ?? null,
     underlyingValue,
     data: rows,

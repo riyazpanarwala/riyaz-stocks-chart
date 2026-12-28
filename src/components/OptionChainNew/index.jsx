@@ -26,6 +26,7 @@ import { PositionPanel } from "./ui/PositionPanel.jsx";
 
 // ── UI components ─────────────────────────────────────────────
 import { SymbolPicker }       from "./ui/SymbolPicker.jsx";
+import { ShoonyaAuthControl } from "./ui/ShoonyaAuthControl.jsx";
 import { SignalBanner, ZoneBadges, RefreshCountdown, DataStaleWarning, LoadingSkeleton, ErrorPanel } from "./ui/StatusComponents.jsx";
 import { BreakoutActionCard } from "./ui/BreakoutActionCard.jsx";
 import { OIChart, DeltaOIChart } from "./ui/Charts.jsx";
@@ -557,8 +558,16 @@ export default function App({ initialSymbol = null }) {
               />
               {dataSource === "shoonya"
                 ? (isWsConnected ? "Shoonya (Live WS)" : "Shoonya (Connecting…)")
-                : "NSE (Fallback · 30s)"}
+                : (rawData?.shoonyaAuthExpired ? "Shoonya Token Expired · NSE Fallback" : "NSE (Fallback · 30s)")}
             </span>
+
+            <ShoonyaAuthControl
+              dataSource={dataSource}
+              isWsConnected={isWsConnected}
+              authExpired={Boolean(rawData?.shoonyaAuthExpired)}
+              authStatus={rawData?.shoonyaStatus || null}
+              onConnected={retry}
+            />
 
             {rawData?.vix?.value > 0 && (
               <span
