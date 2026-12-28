@@ -132,6 +132,8 @@ class ShoonyaStreamManager extends EventEmitter {
               close: data.c != null ? parseFloat(data.c) : undefined,
               volume: data.v != null ? parseInt(data.v, 10) : undefined,
               oi: data.oi != null ? parseInt(data.oi, 10) : undefined,
+              previousOi: data.poi != null ? parseInt(data.poi, 10) : undefined,
+              atp: data.ap != null ? parseFloat(data.ap) : undefined,
               bid: data.bp1 != null ? parseFloat(data.bp1) : undefined,
               ask: data.sp1 != null ? parseFloat(data.sp1) : undefined,
               time: data.ft ? Number(data.ft) * 1000 : Date.now(),

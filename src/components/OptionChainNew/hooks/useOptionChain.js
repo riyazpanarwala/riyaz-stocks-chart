@@ -25,6 +25,7 @@ function cloneChainSnapshot(snapshot) {
       : list;
   return {
     ...snapshot,
+    vix: snapshot.vix ? { ...snapshot.vix } : snapshot.vix,
     displayData: cloneRows(snapshot.displayData),
     fullData: cloneRows(snapshot.fullData),
     fullOI: Array.isArray(snapshot.fullOI) ? snapshot.fullOI.map((item) => ({ ...item })) : snapshot.fullOI,
@@ -191,6 +192,23 @@ export function useOptionChain(instrument, selectedExpiry = null) {
         continue;
       }
 
+      // 1b. Check if tick is for India VIX
+      if (next.vixKey && `${tick.exchange}|${tick.token}` === next.vixKey) {
+        const prev = next.vix || { value: 0, close: 0, change: 0, percentChange: 0 };
+        const value = tick.ltp != null && tick.ltp > 0 ? tick.ltp : prev.value;
+        const close = tick.close != null && tick.close > 0 ? tick.close : prev.close;
+        const change = value > 0 && close > 0 ? value - close : prev.change;
+        const percentChange =
+          tick.percentChange != null
+            ? tick.percentChange
+            : (value > 0 && close > 0 ? (change / close) * 100 : prev.percentChange);
+        if (value > 0 && (value !== prev.value || percentChange !== prev.percentChange)) {
+          next.vix = { value, close, change, percentChange };
+          hasChanges = true;
+        }
+        continue;
+      }
+
       // Skip index/equity spot exchanges so spot tokens never collide with option tokenMap
       if (tick.exchange === "NSE" || tick.exchange === "BSE") continue;
 
@@ -207,7 +225,12 @@ export function useOptionChain(instrument, selectedExpiry = null) {
             hasChanges = true;
           }
           if (tick.volume != null) { leg.totalTradedVolume = tick.volume; hasChanges = true; }
+          if (tick.atp != null && tick.atp > 0) { leg.averagePrice = tick.atp; hasChanges = true; }
+          if (tick.previousOi != null && tick.previousOi > 0) { leg.previousOpenInterest = tick.previousOi; hasChanges = true; }
           if (tick.oi != null) { leg.openInterest = tick.oi; hasChanges = true; }
+          if ((tick.oi != null || tick.previousOi != null) && leg.previousOpenInterest > 0) {
+            leg.changeinOpenInterest = (leg.openInterest || 0) - leg.previousOpenInterest;
+          }
           if (tick.bid != null) leg.bidprice = tick.bid;
           if (tick.ask != null) leg.askPrice = tick.ask;
         }

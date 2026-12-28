@@ -103,6 +103,7 @@ export default function OptionPremiumChart({
   atm,
   rows = [],
   spot,
+  externalSelection = null,
 }) {
   const [activeSymbol, setActiveSymbol] = useState(() => instrument?.symbol || "NIFTY");
 
@@ -153,6 +154,20 @@ export default function OptionPremiumChart({
   const userSelectedStrikeRef = useRef(false);
   const initializedAtmRef = useRef(Boolean(atm));
   const prevParentSymbolRef = useRef(instrument?.symbol);
+  const lastExternalTokenRef = useRef(null);
+
+  // Sync strike/optionType when user clicks "Open Chart" on a StrikeTable row
+  useEffect(() => {
+    if (!externalSelection?.strike || !externalSelection?.optionType) return;
+    if (lastExternalTokenRef.current === externalSelection.token) return;
+    lastExternalTokenRef.current = externalSelection.token;
+    userSelectedStrikeRef.current = true;
+    initializedAtmRef.current = true;
+    if (instrument?.symbol) setActiveSymbol(instrument.symbol);
+    setSelectedStrike(Number(externalSelection.strike));
+    setOptionType(externalSelection.optionType === "PE" ? "PE" : "CE");
+    setIsCustomMode(false);
+  }, [externalSelection, instrument?.symbol]);
 
   // Sync state only when the parent instrument symbol itself changes
   useEffect(() => {

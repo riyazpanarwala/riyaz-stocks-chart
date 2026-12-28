@@ -208,6 +208,51 @@ export function useShoonyaLiveOrder({
     });
   }, [currentSignal]);
 
+  const openConfirmForStrike = useCallback((row, side) => {
+    const leg = row?.[side];
+    if (!row || !leg?.tradingSymbol || !(leg.lastPrice > 0) || !instrument) return;
+    const isBull = side === "CE";
+    const pitch = strikePitch(rows, spot) || (instrument?.type === "index" ? 50 : 10);
+    const quote = liquidQuote(leg);
+    const ltp = leg.lastPrice;
+    const ask = quote.ask > 0 ? quote.ask : ltp;
+    const estDelta = row.strikePrice === atm ? 0.5 : (isBull ? (row.strikePrice < spot ? 0.65 : 0.35) : (row.strikePrice > spot ? 0.65 : 0.35));
+    const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${row.strikePrice}|manual`;
+    const plan = resolveLockedPlan(null, {
+      hasAction: true,
+      signalKey,
+      isBull,
+      spot,
+      pitch,
+      ltp,
+      ask,
+      estDelta,
+      now: Date.now(),
+    });
+    const selection = {
+      side,
+      strike: row.strikePrice,
+      ltp,
+      ask,
+      bid: quote.bid > 0 ? quote.bid : ltp,
+      estDelta,
+      leg,
+      lotSize: instrument?.lot ?? 1,
+    };
+    setOrderError(null);
+    setPendingSignal({
+      signalKey,
+      isBull,
+      strength: 100,
+      triggerTitle: `Manual Order · ${instrument.symbol} ${row.strikePrice} ${side}`,
+      selection,
+      plan,
+      instrument,
+      expiry: activeExpiry ?? "Near",
+      detectedAt: Date.now(),
+    });
+  }, [rows, spot, atm, instrument, activeExpiry]);
+
   const confirmAndBuy = useCallback(async ({ lots = 1, orderType = "LMT", product = "M", limitPrice = 0 } = {}) => {
     if (!pendingSignal || submitting) return false;
     const draft = buildLiveOrderDraft({
@@ -474,6 +519,7 @@ export function useShoonyaLiveOrder({
     livePositionCmp,
     currentSignal,
     openConfirmForCurrentSignal,
+    openConfirmForStrike,
     confirmAndBuy,
     cancelPendingSignal,
     trailSlToBreakeven,

@@ -98,7 +98,13 @@ export default function App({ initialSymbol = null }) {
   const [signalMode,     setSignalMode]     = useState("scalp");
   const [activeTab,      setActiveTab]      = useState("oi");
   const [selectedExpiry, setSelectedExpiry] = useState(null);
+  const [premiumSelection, setPremiumSelection] = useState(null);
   const isInitializedRef = useRef(false);
+
+  const handleOpenStrikeChart = useCallback((strike, optionType) => {
+    setPremiumSelection({ strike, optionType, token: Date.now() });
+    setActiveTab("optionPremium");
+  }, []);
 
   // Sound alert state (Point 4)
   const [soundEnabled, setSoundEnabled] = useState(false);
@@ -554,6 +560,31 @@ export default function App({ initialSymbol = null }) {
                 : "NSE (Fallback · 30s)"}
             </span>
 
+            {rawData?.vix?.value > 0 && (
+              <span
+                title={`Live India VIX via Shoonya${rawData.vix.close > 0 ? ` (Prev close: ${rawData.vix.close.toFixed(2)})` : ""}`}
+                style={{
+                  fontSize: 10,
+                  fontWeight: 700,
+                  padding: "2px 8px",
+                  borderRadius: 4,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  background: rawData.vix.percentChange >= 2 ? "#2d1212" : rawData.vix.percentChange <= -2 ? "#052e16" : C.surface2,
+                  color: rawData.vix.percentChange > 0 ? C.red : rawData.vix.percentChange < 0 ? C.green : C.yellow,
+                  border: `1px solid ${rawData.vix.percentChange > 0 ? "#7f1d1d" : rawData.vix.percentChange < 0 ? "#14532d" : C.border}`,
+                }}
+              >
+                VIX {rawData.vix.value.toFixed(2)}
+                {Number.isFinite(rawData.vix.percentChange) && rawData.vix.percentChange !== 0 && (
+                  <span>
+                    ({rawData.vix.percentChange > 0 ? "+" : ""}{rawData.vix.percentChange.toFixed(2)}%)
+                  </span>
+                )}
+              </span>
+            )}
+
             <span style={{ fontSize: 10, background: C.surface2, color: C.muted, padding: "2px 8px", borderRadius: 4 }}>
               Lot size: <b style={{ color: C.text }}>{instrument.lot}</b>
             </span>
@@ -677,6 +708,7 @@ export default function App({ initialSymbol = null }) {
                       atm={atm}
                       rows={rows}
                       spot={underlyingValue}
+                      externalSelection={premiumSelection}
                     />
                   )}
                   {activeTab === "doi"     && <DeltaOIChart chartData={chartData} atm={atm} />}
@@ -717,6 +749,8 @@ export default function App({ initialSymbol = null }) {
                       snapshots={snapshots}
                       timestamp={error ? null : rawData?.timestamp}
                       now={now}
+                      onOpenChart={handleOpenStrikeChart}
+                      onOpenOrder={dataSource === "shoonya" ? liveOrder.openConfirmForStrike : null}
                     />
                   )}
                   {activeTab === "inst"    && (

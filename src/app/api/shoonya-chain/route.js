@@ -6,6 +6,8 @@ export const runtime = "nodejs";
 
 const SHOONYA_API = "https://api.shoonya.com/NorenWClientAPI";
 
+const INDIA_VIX_TOKEN = { exch: "NSE", token: "26017", key: "NSE|26017" };
+
 const INDEX_SPOT_TOKENS = Object.freeze({
   NIFTY: { exch: "NSE", token: "26000", step: 50 },
   BANKNIFTY: { exch: "NSE", token: "26009", step: 100 },
@@ -100,6 +102,27 @@ export async function GET(request) {
     // 1. Fetch Spot price if available
     let underlyingValue = 0;
     let spotKey = null;
+    let vix = null;
+    const vixKey = INDIA_VIX_TOKEN.key;
+
+    const vixPromise = callShoonya("GetQuotes", {
+      uid,
+      exch: INDIA_VIX_TOKEN.exch,
+      token: INDIA_VIX_TOKEN.token,
+    }, accessToken, 5000)
+      .then((q) => {
+        if (q?.lp) {
+          const val = parseFloat(q.lp);
+          const close = parseFloat(q.c || 0);
+          const change = close > 0 ? val - close : 0;
+          const percentChange = q.pc != null ? parseFloat(q.pc) : (close > 0 ? (change / close) * 100 : 0);
+          if (Number.isFinite(val) && val > 0) {
+            return { value: val, close, change, percentChange };
+          }
+        }
+        return null;
+      })
+      .catch(() => null);
 
     const indexInfo = INDEX_SPOT_TOKENS[cleanSymbol];
     if (indexInfo) {
@@ -251,6 +274,7 @@ export async function GET(request) {
     if (spotKey) {
       tokenKeys.push(spotKey);
     }
+    tokenKeys.push(vixKey);
 
     for (const c of chainRes.values) {
       const sp = parseFloat(c.strprc);
@@ -260,8 +284,8 @@ export async function GET(request) {
       if (!strikeMap[sp]) {
         strikeMap[sp] = {
           strikePrice: sp,
-          CE: { available: false, openInterest: 0, changeinOpenInterest: 0, totalTradedVolume: 0, lastPrice: 0, change: 0, impliedVolatility: 0, bidprice: 0, askPrice: 0, token: null, tradingSymbol: null },
-          PE: { available: false, openInterest: 0, changeinOpenInterest: 0, totalTradedVolume: 0, lastPrice: 0, change: 0, impliedVolatility: 0, bidprice: 0, askPrice: 0, token: null, tradingSymbol: null },
+          CE: { available: false, openInterest: 0, previousOpenInterest: 0, changeinOpenInterest: 0, totalTradedVolume: 0, lastPrice: 0, averagePrice: 0, change: 0, impliedVolatility: 0, bidprice: 0, askPrice: 0, token: null, tradingSymbol: null },
+          PE: { available: false, openInterest: 0, previousOpenInterest: 0, changeinOpenInterest: 0, totalTradedVolume: 0, lastPrice: 0, averagePrice: 0, change: 0, impliedVolatility: 0, bidprice: 0, askPrice: 0, token: null, tradingSymbol: null },
         };
       }
 
@@ -270,9 +294,11 @@ export async function GET(request) {
         available: true,
         expiryDate: targetExpiry,
         openInterest: 0,
+        previousOpenInterest: 0,
         changeinOpenInterest: 0,
         totalTradedVolume: 0,
         lastPrice: 0,
+        averagePrice: 0,
         change: 0,
         impliedVolatility: 0,
         bidprice: 0,
@@ -313,7 +339,12 @@ export async function GET(request) {
       }
     }
 
-    const quoteResults = await Promise.allSettled(initialQuotePromises);
+    const [quoteResults, vixResult] = await Promise.all([
+      Promise.allSettled(initialQuotePromises),
+      vixPromise,
+    ]);
+    vix = vixResult;
+
     for (const res of quoteResults) {
       if (res.status === "fulfilled" && res.value?.q?.stat === "Ok") {
         const { sp, optt, q } = res.value;
@@ -321,9 +352,19 @@ export async function GET(request) {
         if (leg) {
           const lp = parseFloat(q.lp || 0);
           const close = parseFloat(q.c || lp);
+          const oi = parseInt(q.oi || 0, 10);
+          const poi = parseInt(q.poi || 0, 10);
+          const ap = parseFloat(q.ap || 0);
           leg.lastPrice = lp;
           leg.change = lp && close ? lp - close : 0;
-          leg.openInterest = parseInt(q.oi || 0, 10);
+          leg.openInterest = oi;
+          if (poi > 0) {
+            leg.previousOpenInterest = poi;
+            leg.changeinOpenInterest = oi - poi;
+          }
+          if (ap > 0) {
+            leg.averagePrice = ap;
+          }
           leg.totalTradedVolume = parseInt(q.v || 0, 10);
           leg.bidprice = parseFloat(q.bp1 || 0);
           leg.askPrice = parseFloat(q.sp1 || 0);
@@ -356,6 +397,8 @@ export async function GET(request) {
       tokenMap,
       tokenKeys,
       spotKey,
+      vixKey,
+      vix,
       exchange: exch,
     };
 
