@@ -26,7 +26,7 @@ const SIGNAL_HOLD_MS = 60_000;
  *   lotSize?:     number,
  * }} opts
  */
-export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = false, selectedExpiry, scalpMode, lotSize = 1, symbol = "", candles = [], candles5m = [], candles15m = [], candles1m = [], signalMode = "intraday", marketOpen = false, now, signalInterval = 5 }) {
+export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = false, selectedExpiry, scalpMode, lotSize = 1, symbol = "", candles = [], candles5m = [], candles15m = [], candles1m = [], signalMode = "chart", marketOpen = false, now, signalInterval = 5 }) {
   // ── Parse current rows ─────────────────────────────────────
   const { rows, expiries, selectedExpiry: activeExpiry, underlyingValue } = useMemo(() => {
     if (!rawData) return { rows: [], expiries: [], selectedExpiry: null, underlyingValue: 0 };

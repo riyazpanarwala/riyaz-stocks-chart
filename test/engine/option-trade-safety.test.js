@@ -60,20 +60,20 @@ test("Main entry rejects missing confirmation, closed market, expired contract a
       close,
       volume: 1000,
     }));
-  const candles15m = makeSeries(Array.from({ length: 24 }, (_, i) => 24400 + i * 8), 15);
+  const candles5m = makeSeries(Array.from({ length: 30 }, (_, i) => 24360 + i * 8), 5);
   const c1m = [
     24500, 24502, 24504, 24506, 24508, 24510, 24512, 24514, 24516, 24518,
     24520, 24522, 24524, 24526, 24528, 24530, 24532, 24535, 24536,
-    24522, 24515, 24510, 24512, 24538,
+    24522, 24520, 24520, 24522, 24538,
   ];
-  const opens = [...c1m.slice(0, -1).map((c, i) => (i === 0 ? c - 1 : c1m[i - 1])), 24514];
-  const lows = c1m.map((c, i) => (i === 21 ? 24500 : c - 2));
+  const opens = [...c1m.slice(0, -1).map((c, i) => (i === 0 ? c - 1 : c1m[i - 1])), 24522];
+  const lows = c1m.map((c, i) => (i === 21 ? 24520 : c - 2));
   const candles1m = makeSeries(c1m, 1, opens, lows);
   const testRows = rows.map((r) => (r.strikePrice === 24600 ? { ...r, strikePrice: 24650 } : r));
   const testPrevRows = context.prevRows.map((r) => (r.strikePrice === 24600 ? { ...r, strikePrice: 24650 } : r));
-  const emaContext = { ...context, prevRows: testPrevRows, candles15m, candles1m };
+  const emaContext = { ...context, mode: "scalp", symbol: "NIFTY", prevRows: testPrevRows, candles5m, candles1m };
   assert.equal(generateSignal(testRows, 24500, 2, 24538, emaContext).rawSignal, "BUY CALL");
-  for (const change of [{ marketOpen: false }, { candles15m: [] }, { candles1m: [] }]) {
+  for (const change of [{ marketOpen: false }, { candles5m: [] }, { candles1m: [] }]) {
     assert.equal(generateSignal(testRows, 24500, 2, 24538, { ...emaContext, ...change }).rawSignal, "NO TRADE");
   }
   const expired = testRows.map((r) => ({ ...r, CE: { ...r.CE, expiryDate: "08-Oct-2026" }, PE: { ...r.PE, expiryDate: "08-Oct-2026" } }));

@@ -110,7 +110,7 @@ export function useMockTrading({
     const { strike: recommendedStrike, side, ltp, ask, estDelta } = selection;
     const triggerToken = activeBreakout?.id
       ?? sig?.emaStrategy?.entry1m?.triggerCandleTs
-      ?? sig?.reversalStrategy?.triggerCandleTs
+      ?? sig?.chartStrategy?.triggerCandleTs
       ?? "";
     const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}${triggerToken ? `|${triggerToken}` : ""}`;
     const isScalp = sig?.emaStrategy?.mode === "scalp";
@@ -360,9 +360,7 @@ export function useMockTrading({
       }
       const modeLabel = sig?.emaStrategy?.mode === "scalp"
         ? "Scalp 5m"
-        : sig?.reversalStrategy
-          ? "Reversal 5m"
-          : "Intraday 15m";
+        : "Chart 5m";
       return {
         code: "NO_SIGNAL",
         label: `No ${modeLabel} signal`,

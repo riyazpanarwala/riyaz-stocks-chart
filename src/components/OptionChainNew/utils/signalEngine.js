@@ -1,24 +1,20 @@
 // ═══════════════════════════════════════════════════════════════
 // SIGNAL GENERATION ENGINE  (pure functions)
-// Strategy: EMA 9 & EMA 15 – Trend-Based PUT/CE Option Buying
-//   - 15-minute chart: Main trend identification (below both EMAs = PUT only,
-//                      above both EMAs = CALL only).
-//   - 1-minute chart:  Cross-and-return entry pattern on completed candles.
-//   - Execution rules: Option liquidity, bid-ask spread, active expiry,
-//                      pullback swing SL, and 1:1.5 minimum risk-to-reward.
+// Strategy:
+//   - chart:    15m EMA 9/15 + ADX>=20 + VWAP + 5m pullback + ATR SL (chartSignalEngine.js)
+//   - scalp:    5m EMA 9/15 + ADX>=20 + VWAP + 1m cross-and-return + fixed quick targets
 // ═══════════════════════════════════════════════════════════════
+import { adx } from "../../../engine/indicators/adx.js";
 import { ema } from "../../../engine/indicators/ema.js";
 import { aggregateActivity, nearestLevels, wallState } from "./analysis.js";
 import { pcrLabel } from "./formatters.js";
 import { calcOptionGreeks } from "./greeksEngine.js";
 import { topResistance, topSupport, strikePitch } from "./parsers.js";
 import {
-  MIN_REVERSAL_RISK_REWARD,
-  REVERSAL_INTERVAL_MINUTES,
-  REVERSAL_MAX_CANDLE_AGE_MS,
-  evaluateReversal5m,
-  resolveReversalRiskBounds,
-} from "./reversalEngine.js";
+  CHART_ONLY_CONFIG,
+  computeSessionVwap,
+  evaluateChartOnly5m,
+} from "./chartSignalEngine.js";
 import {
   beforeEntryCutoff,
   buildPositionPlan,
@@ -34,15 +30,15 @@ import {
 
 export const EMA_FAST_PERIOD = 9;
 export const EMA_SLOW_PERIOD = 15;
-export const EMA_TREND_INTERVAL_MINUTES = 15;
 export const EMA_ENTRY_INTERVAL_MINUTES = 1;
 const DEFAULT_FLAT_SEPARATION_PCT = 0.0005; // 0.05% minimum EMA separation when flat (~12 pts on NIFTY @ 24k)
 const DEFAULT_FLAT_SLOPE_PCT = 0.0003; // 0.03% over slopeLookback bars (~7 pts over 45m)
 const DEFAULT_SLOPE_LOOKBACK = 3;
 const DEFAULT_PULLBACK_LOOKBACK = 30;
-export const MIN_RISK_REWARD = 1.5;
+export const MIN_RISK_REWARD = 1.2;
 export const MIN_SCALP_RISK_REWARD = 1.2;
 export const SCALP_TREND_INTERVAL_MINUTES = 5;
+export const SCALP_MIN_ADX = 20;
 
 function getScalpParams(symbol, spot) {
   const sym = String(symbol || "").toUpperCase();
@@ -59,8 +55,6 @@ function getScalpParams(symbol, spot) {
   };
 }
 const MIN_BODY_RATIO = 0.5;
-const MIN_RISK_PCT = 0.0005; // 0.05% of spot (~12 pts on NIFTY @ 24k)
-const MAX_RISK_PCT = 0.002;  // 0.20% of spot (~48 pts on NIFTY @ 24k)
 const MAX_CANDLE_AGE_MS = 3 * 60_000; // 3 minutes max lag on latest 1m trigger candle
 const MIN_ROUND_TRIP_COST = 2; // ₹/unit floor for brokerage, STT, GST, fees & slippage
 const ROUND_TRIP_COST_PCT = 0.01; // 1% of option ask price
@@ -141,7 +135,7 @@ export function evaluateTrend15m(candles15m = [], options = {}) {
   const flatSeparationPct = options.flatSeparationPct ?? DEFAULT_FLAT_SEPARATION_PCT;
   const flatSlopePct = options.flatSlopePct ?? DEFAULT_FLAT_SLOPE_PCT;
   const slopeLookback = options.slopeLookback ?? DEFAULT_SLOPE_LOOKBACK;
-  const intervalMinutes = options.intervalMinutes ?? EMA_TREND_INTERVAL_MINUTES;
+  const intervalMinutes = options.intervalMinutes ?? SCALP_TREND_INTERVAL_MINUTES;
   const tfLabel = `${intervalMinutes}m`;
 
   const completed = getCompletedCandles(candles15m, intervalMinutes, now);
@@ -354,14 +348,6 @@ export function evaluateEntry1m(candles1m = [], trendDirection = 0, options = {}
     const b = ema15Series[idx];
     return Number.isFinite(a) && Number.isFinite(b) && completed[idx].close < Math.min(a, b);
   };
-  const touchedEmaZone = (idx) => {
-    const a = ema9Series[idx];
-    const b = ema15Series[idx];
-    if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
-    return trendDirection === 1
-      ? completed[idx].low <= Math.max(a, b)
-      : completed[idx].high >= Math.min(a, b);
-  };
 
   const onTrendSide = trendDirection === 1 ? isAboveBoth : isBelowBoth;
   const onOppositeSide = trendDirection === 1 ? isBelowBoth : isAboveBoth;
@@ -486,65 +472,6 @@ export function evaluateEntry1m(candles1m = [], trendDirection = 0, options = {}
     }
   }
 
-  // Fallback (softer rule): EMA touch-and-reject for fast trending markets.
-  // Triggers once when price wicks/touches into the EMA 9-15 zone and closes
-  // back on the trend side with momentum (or closed inside the zone on i-1 and
-  // just broke back out on i), without requiring a full close past both EMAs.
-  const prevWasRejection = onTrendSide(i - 1) && touchedEmaZone(i - 1);
-  const touchNow = touchedEmaZone(i) && !prevWasRejection;
-  const touchPrevBreakout = touchedEmaZone(i - 1) && !onTrendSide(i - 1);
-  if (touchNow || touchPrevBreakout) {
-    let touchStart = touchPrevBreakout ? i - 1 : i;
-    while (touchStart > startIdx && touchedEmaZone(touchStart - 1)) {
-      touchStart -= 1;
-    }
-    const hadPriorTrendClose = touchStart > startIdx && onTrendSide(touchStart - 1) && !touchedEmaZone(touchStart - 1);
-    if (hadPriorTrendClose) {
-      let swing = trendDirection === -1 ? completed[i].high : completed[i].low;
-      for (let s = touchStart; s <= i; s++) {
-        swing =
-          trendDirection === -1
-            ? Math.max(swing, completed[s].high)
-            : Math.min(swing, completed[s].low);
-      }
-      if (!momentumOk) {
-        return {
-          triggered: false,
-          stage: "WAITING_MOMENTUM",
-          ema9: round(e9),
-          ema15: round(e15),
-          close: round(curr.close),
-          open: round(curr.open),
-          momentumOk: false,
-          pullbackSwing: round(swing),
-          candleCount: completed.length,
-          reason:
-            trendDirection === -1
-              ? "1m candle rejected the EMA zone below both EMAs, but lacks bearish momentum."
-              : "1m candle rejected the EMA zone above both EMAs, but lacks bullish momentum.",
-        };
-      }
-      return {
-        triggered: true,
-        stage: "TRIGGERED",
-        entryType: "EMA_TOUCH",
-        ema9: round(e9),
-        ema15: round(e15),
-        close: round(curr.close),
-        open: round(curr.open),
-        momentumOk: true,
-        pullbackSwing: round(swing),
-        pullbackStartTs: completed[touchStart].date,
-        triggerCandleTs: curr.date,
-        candleCount: completed.length,
-        reason:
-          trendDirection === -1
-            ? "1m EMA touch-and-reject confirmed: wicked into EMA 9–15 zone and closed back below with bearish momentum."
-            : "1m EMA touch-and-reject confirmed: wicked into EMA 9–15 zone and closed back above with bullish momentum.",
-      };
-    }
-  }
-
   return {
     triggered: false,
     stage: "IDLE",
@@ -557,8 +484,8 @@ export function evaluateEntry1m(candles1m = [], trendDirection = 0, options = {}
     candleCount: completed.length,
     reason:
       trendDirection === -1
-        ? "Waiting for 1m price to touch or cross the EMA 9–15 zone and close below both EMAs."
-        : "Waiting for 1m price to touch or cross the EMA 9–15 zone and close above both EMAs.",
+        ? "Waiting for 1m price to cross above both EMAs and close back below both EMAs."
+        : "Waiting for 1m price to cross below both EMAs and close back above both EMAs.",
   };
 }
 
@@ -593,8 +520,8 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   }
 
   const now = context.now ?? Date.now();
-  if (context.mode === "reversal") {
-    return generateReversalSignal(rows, atm, pcr, spot, context);
+  if (context.mode === "chart") {
+    return generateChartOnlySignal(rows, atm, pcr, spot, context);
   }
   const atmRow = rows.find((r) => r.strikePrice === atm);
   const pitch = strikePitch(rows, spot);
@@ -611,18 +538,30 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   const activity = aggregateActivity(rows, atm, pitch, activityContext);
   const levelRow = (level) => rows.find((r) => r.strikePrice === level);
 
-  // Dual timeframe candle inputs (intraday: 15m + 1m, scalp: 5m + 1m)
-  const isScalp = context.mode === "scalp";
-  const trendIntervalMinutes = isScalp ? SCALP_TREND_INTERVAL_MINUTES : EMA_TREND_INTERVAL_MINUTES;
+  // Scalp dual timeframe candle inputs (5m trend + 1m entry)
+  const trendIntervalMinutes = SCALP_TREND_INTERVAL_MINUTES;
   const trendLabel = `${trendIntervalMinutes}m`;
-  const minRiskReward = isScalp ? MIN_SCALP_RISK_REWARD : MIN_RISK_REWARD;
-  const trendCandles = isScalp
-    ? (context.candles5m ?? (context.intervalMinutes === 5 ? context.candles : []))
-    : (context.candles15m ?? (context.intervalMinutes === 15 ? context.candles : []));
+  const minRiskReward = MIN_SCALP_RISK_REWARD;
+  const trendCandles = context.candles5m ?? (context.intervalMinutes === 5 ? context.candles : []);
   const candles1m = context.candles1m ?? (context.intervalMinutes === 1 ? context.candles : []);
 
   const trend15m = evaluateTrend15m(trendCandles, { now, intervalMinutes: trendIntervalMinutes });
   const entry1m = evaluateEntry1m(candles1m, trend15m.direction, { now });
+
+  // Shoonya-backtested Scalp 5m chop filters: 5m ADX(14) >= 20 + session VWAP agreement
+  const completed5m = getCompletedCandles(trendCandles, trendIntervalMinutes, now);
+  const adxSeries5m = completed5m.length >= 15 ? adx(completed5m, 14)?.adx : null;
+  const scalpAdx = adxSeries5m ? round(adxSeries5m[adxSeries5m.length - 1], 1) : null;
+  const adxOk = Number.isFinite(scalpAdx) && scalpAdx >= SCALP_MIN_ADX;
+
+  const completed1m = getCompletedCandles(candles1m, EMA_ENTRY_INTERVAL_MINUTES, now);
+  const scalpVwap = computeSessionVwap(completed1m);
+  const last1mClose = completed1m.length ? completed1m[completed1m.length - 1].close : spot;
+  const vwapOk = scalpVwap?.value != null && (
+    trend15m.direction === 1 ? last1mClose > scalpVwap.value
+      : trend15m.direction === -1 ? last1mClose < scalpVwap.value
+      : false
+  );
 
   const isCommodity = Boolean(context.isCommodity);
   const minVolume = isCommodity ? 50 : 1000;
@@ -651,40 +590,22 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   const candidateSide = trend15m.direction === 1 ? "CE" : trend15m.direction === -1 ? "PE" : null;
   const quote = candidateSide ? liquidQuote(atmRow?.[candidateSide], minVolume) : { valid: false, bid: NaN, ask: NaN, spreadPct: Infinity };
 
-  // Build SL & real structure-based target plan from pullback swing + opposing OI walls
+  // Build SL & scalp target plan from pullback swing
   let plan = null;
-  let blockedByWall = null;
   let riskBoundReason = null;
   if (candidateSide && entry1m.triggered && Number.isFinite(entry1m.pullbackSwing)) {
     const dir = candidateSide === "CE" ? 1 : -1;
     const riskPoints = dir * (spot - entry1m.pullbackSwing);
-    const scalpParams = isScalp ? getScalpParams(context.symbol, spot) : null;
-    const minRiskPoints = isScalp ? scalpParams.minRiskPoints : spot * MIN_RISK_PCT;
-    const maxRiskPoints = isScalp ? scalpParams.maxRiskPoints : spot * MAX_RISK_PCT;
+    const scalpParams = getScalpParams(context.symbol, spot);
+    const minRiskPoints = scalpParams.minRiskPoints;
+    const maxRiskPoints = scalpParams.maxRiskPoints;
     if (riskPoints > 0 && riskPoints < minRiskPoints) {
       riskBoundReason = `Stop-loss distance (${round(riskPoints)} pts) is too tight (< ${round(minRiskPoints)} pts) — likely 1m noise.`;
     } else if (riskPoints > maxRiskPoints) {
       riskBoundReason = `Stop-loss distance (${round(riskPoints)} pts) is too wide (> ${round(maxRiskPoints)} pts) — skip chasing.`;
     } else if (riskPoints > 0) {
-      let target1Spot;
-      let target2Spot;
-      let walls = [];
-      if (isScalp) {
-        target1Spot = round(spot + dir * scalpParams.targetPoints);
-        target2Spot = round(spot + dir * scalpParams.targetPoints * 1.5);
-      } else {
-        // topResistance / topSupport are sorted by OI desc; re-sort by distance from spot
-        walls = (candidateSide === "CE" ? resistance : support)
-          .filter((lvl) => Number.isFinite(lvl) && dir * (lvl - spot) > 0)
-          .sort((a, b) => dir * (a - b));
-        const buffer = Number.isFinite(pitch) && pitch > 0 ? pitch * 0.05 : 0;
-        target1Spot = walls[0] != null
-          ? walls[0] - dir * buffer
-          : spot + dir * riskPoints * minRiskReward;
-        target2Spot = walls[1] != null
-          ? walls[1] - dir * buffer
-          : spot + dir * riskPoints * (minRiskReward + 1);
-      }
+      const target1Spot = round(spot + dir * scalpParams.targetPoints);
+      const target2Spot = round(spot + dir * scalpParams.targetPoints * 1.5);
       const leg = atmRow?.[candidateSide];
       const expiryMs = marketTimestamp(`${leg?.expiryDate} ${isCommodity ? "23:30:00" : "15:30:00"}`);
       const tYears = Number.isFinite(expiryMs)
@@ -721,8 +642,6 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
       });
       if (candidatePlan && candidatePlan.riskRewardRatio >= minRiskReward) {
         plan = { ...candidatePlan, greeks, maxHoldTheta };
-      } else if (!isScalp && walls[0] != null) {
-        blockedByWall = walls[0];
       }
     }
   }
@@ -738,6 +657,8 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     trend15m.direction !== 0 &&
     !trend15m.emaFlat &&
     trend15m.emaAligned &&
+    adxOk &&
+    vwapOk &&
     entry1m.triggered &&
     quote.valid &&
     plan?.riskRewardRatio >= minRiskReward
@@ -750,17 +671,16 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     ? { strike: atm, side, expiry: atmRow?.[side]?.expiryDate, ...quote }
     : null;
 
-  // Compute rule score (0–100). Cap softer 1m EMA_TOUCH fallback at 60 (Moderate)
-  // so auto-mock (65%+) only enters on full cross-and-return confirmations.
+  // Compute rule score (0–100) for strict cross-and-return + ADX + VWAP scalp
   let score = 0;
-  if (trend15m.direction !== 0) score += 30;
-  if (trend15m.emaAligned) score += 15;
-  if (trend15m.ready && !trend15m.emaFlat && trend15m.direction !== 0) score += 10;
-  if (entry1m.triggered) score += 25;
+  if (trend15m.direction !== 0) score += 20;
+  if (trend15m.emaAligned) score += 10;
+  if (adxOk) score += 15;
+  if (vwapOk) score += 15;
+  if (entry1m.triggered) score += 20;
   if (entry1m.triggered && entry1m.momentumOk) score += 10;
   if (quote.valid && plan?.eligible) score += 10;
-  const maxScore = entry1m.triggered && entry1m.entryType === "EMA_TOUCH" ? 60 : 100;
-  const strength = Math.min(maxScore, Math.round(score));
+  const strength = Math.min(100, Math.round(score));
 
   const strengthLabel =
     strength >= 75 ? "Strong" : strength >= 50 ? "Moderate" : "Weak";
@@ -776,6 +696,12 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     reason = trend15m.reason;
   } else if (!trend15m.emaAligned) {
     reason = trend15m.reason;
+  } else if (!adxOk) {
+    reason = `5m trend is ${trend15m.trend}, waiting for ADX(14) ≥ ${SCALP_MIN_ADX} (now ${scalpAdx ?? "—"}).`;
+  } else if (!vwapOk) {
+    reason = trend15m.direction === 1
+      ? `5m is bullish (ADX ${scalpAdx}), waiting for 1m close above session VWAP (${scalpVwap?.value ?? "—"}).`
+      : `5m is bearish (ADX ${scalpAdx}), waiting for 1m close below session VWAP (${scalpVwap?.value ?? "—"}).`;
   } else if (!entry1m.triggered) {
     reason = entry1m.reason;
   } else if (!candleFresh) {
@@ -784,9 +710,7 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     reason = `${candidateSide} option quote is illiquid or bid-ask spread exceeds 3%.`;
   } else if (!plan) {
     reason = riskBoundReason
-      ?? (blockedByWall != null
-        ? `Opposing OI wall at ${blockedByWall} leaves less than 1:${minRiskReward} risk-to-reward.`
-        : `No valid stop-loss or 1:${minRiskReward} risk-to-reward from recent pullback swing.`);
+      ?? `No valid stop-loss or 1:${minRiskReward} risk-to-reward from recent pullback swing.`;
   } else {
     const conflictNote = oiConflict
       ? " (Warning: inferred option-chain flow conflicts.)"
@@ -794,32 +718,31 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     const tsNote = context.timestampSource === "local"
       ? " (Note: tick used local receipt time.)"
       : "";
-    const modeTag = isScalp ? "scalp" : "trend";
     reason =
       rawSignal === "BUY CALL"
-        ? `EMA 9/15 ${trendLabel} bullish ${modeTag} + 1m ${entry1m.entryType === "EMA_TOUCH" ? "touch-and-reject" : "cross-and-return"} confirmed. SL ${entry1m.pullbackSwing}.${conflictNote}${tsNote}`
-        : `EMA 9/15 ${trendLabel} bearish ${modeTag} + 1m ${entry1m.entryType === "EMA_TOUCH" ? "touch-and-reject" : "cross-and-return"} confirmed. SL ${entry1m.pullbackSwing}.${conflictNote}${tsNote}`;
+        ? `EMA 9/15 ${trendLabel} bullish scalp (ADX ${scalpAdx}, > VWAP ${scalpVwap?.value}) + 1m cross-and-return confirmed. SL ${entry1m.pullbackSwing}.${conflictNote}${tsNote}`
+        : `EMA 9/15 ${trendLabel} bearish scalp (ADX ${scalpAdx}, < VWAP ${scalpVwap?.value}) + 1m cross-and-return confirmed. SL ${entry1m.pullbackSwing}.${conflictNote}${tsNote}`;
   }
 
   const signal =
     rawSignal === "BUY CALL"
-      ? `BUY CALL (CE) — ${trendLabel} ${isScalp ? "Scalp" : "Bullish"} + 1m Return`
+      ? `BUY CALL (CE) — ${trendLabel} Scalp + 1m Return`
       : rawSignal === "BUY PUT"
-        ? `BUY PUT (PE) — ${trendLabel} ${isScalp ? "Scalp" : "Bearish"} + 1m Return`
+        ? `BUY PUT (PE) — ${trendLabel} Scalp + 1m Return`
         : trend15m.direction === 1
-          ? `WAIT (CALL ONLY) — Awaiting 1m ${isScalp ? "Scalp " : ""}Setup`
+          ? `WAIT (CALL ONLY) — Awaiting 1m Scalp Setup`
           : trend15m.direction === -1
-            ? `WAIT (PUT ONLY) — Awaiting 1m ${isScalp ? "Scalp " : ""}Setup`
+            ? `WAIT (PUT ONLY) — Awaiting 1m Scalp Setup`
             : `WAIT — No clear ${trendLabel} trend`;
 
   const checklist = [
     { id: "trend15m", label: `${trendLabel} trend clearly above/below both EMAs`, passed: trend15m.direction !== 0 },
     { id: "notFlat", label: "EMA 9 & EMA 15 not flat or tangled", passed: trend15m.ready && !trend15m.emaFlat },
-    { id: "aligned", label: `Trading direction matches ${trendLabel} trend`, passed: side != null ? (side === "CE" ? trend15m.direction === 1 : trend15m.direction === -1) : trend15m.direction !== 0 },
-    { id: "crossReturn", label: "1m pullback/touch setup completed", passed: entry1m.triggered },
+    { id: "adx5m", label: `5m ADX(14) ≥ ${SCALP_MIN_ADX} (no chop)`, passed: adxOk },
+    { id: "vwap", label: "1m close agrees with session VWAP", passed: vwapOk },
+    { id: "crossReturn", label: "1m cross-and-return completed (no EMA touch)", passed: entry1m.triggered },
     { id: "momentumClose", label: "1m candle closed with momentum", passed: entry1m.triggered && entry1m.momentumOk },
     { id: "slTarget", label: `Stop-loss & 1:${minRiskReward} target identified`, passed: Boolean(plan?.eligible) },
-    { id: "oiNoConflict", label: "Option-chain flow does not conflict", passed: !oiConflict },
     { id: "liquidity", label: "Option quote liquid (spread ≤ 3%)", passed: quote.valid },
   ];
 
@@ -854,13 +777,18 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     distToSup,
     timestampSource: context.timestampSource ?? null,
     emaStrategy: {
-      mode: isScalp ? "scalp" : "intraday",
+      mode: "scalp",
       trendIntervalMinutes,
       minRiskReward,
       fastPeriod: EMA_FAST_PERIOD,
       slowPeriod: EMA_SLOW_PERIOD,
       trend15m,
       entry1m,
+      adx: scalpAdx,
+      minAdx: SCALP_MIN_ADX,
+      adxOk,
+      vwap: scalpVwap?.value ?? null,
+      vwapOk,
       checklist,
       riskRewardRatio: plan?.riskRewardRatio ?? minRiskReward,
     },
@@ -868,11 +796,12 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
 }
 
 /**
- * 5-minute bottom/top liquidity sweep & reclaim signal generator.
- * Works on NIFTY, SENSEX, indices, and F&O stocks using percentage-based
- * risk bounds and a higher 1:2.0 minimum net R:R.
+ * Pure chart-only MTF EMA 9/15 + VWAP + ADX(14) + ATR(14) signal generator.
+ * Does NOT block on liquidQuote, option-chain staleness, or OI walls.
+ * If a live ATM quote is available, it enriches the trade plan with option
+ * entry/SL/targets; otherwise it emits a clean spot-based trade plan.
  */
-function generateReversalSignal(rows, atm, pcr, spot, context = {}) {
+function generateChartOnlySignal(rows, atm, pcr, spot, context = {}) {
   const now = context.now ?? Date.now();
   const atmRow = rows.find((r) => r.strikePrice === atm);
   const pitch = strikePitch(rows, spot);
@@ -892,181 +821,139 @@ function generateReversalSignal(rows, atm, pcr, spot, context = {}) {
   const isCommodity = Boolean(context.isCommodity);
   const isIndex = context.isIndex !== false;
   const minVolume = context.minVolume ?? (isCommodity ? 50 : isIndex ? 1000 : 200);
-  const minRiskReward = context.minRiskReward ?? MIN_REVERSAL_RISK_REWARD;
 
+  const candles15m = context.candles15m ?? (context.intervalMinutes === 15 ? context.candles : []);
   const candles5m = context.candles5m ?? (context.intervalMinutes === 5 ? context.candles : []);
-  const reversal = evaluateReversal5m(
-    candles5m,
-    { supportLevels: support, resistanceLevels: resistance },
-    { now, intervalMinutes: REVERSAL_INTERVAL_MINUTES, ...context.reversalOptions },
-  );
 
-  const quoteFresh = isFresh(context.timestamp, now);
-  const expiryAfternoonBlocked =
-    isExpiryAfternoon(atmRow?.CE?.expiryDate, now, isCommodity) ||
-    isExpiryAfternoon(atmRow?.PE?.expiryDate, now, isCommodity);
-  const triggerCandleCloseTs = reversal.triggerCandleTs != null
-    ? marketTimestamp(reversal.triggerCandleTs) + REVERSAL_INTERVAL_MINUTES * 60_000
+  const chart = evaluateChartOnly5m({
+    candles15m,
+    candles5m,
+    spot,
+    now,
+    isIndex,
+    isCommodity,
+    config: context.chartOptions,
+  });
+
+  const triggerCandleCloseTs = chart.triggerCandleTs != null
+    ? marketTimestamp(chart.triggerCandleTs) + CHART_ONLY_CONFIG.entryIntervalMinutes * 60_000
     : NaN;
-  const candleFresh = !reversal.triggered || (
+  const candleFresh = !chart.triggered || (
     Number.isFinite(triggerCandleCloseTs) &&
     triggerCandleCloseTs <= now + 5000 &&
-    now - triggerCandleCloseTs <= REVERSAL_MAX_CANDLE_AGE_MS
+    now - triggerCandleCloseTs <= CHART_ONLY_CONFIG.maxCandleAgeMs
   );
   const marketReady =
     context.marketOpen === true &&
     beforeEntryCutoff(now, isCommodity) &&
     Number.isFinite(spot) &&
-    spot > 0 &&
-    quoteFresh &&
-    !expiryAfternoonBlocked &&
-    expiryIsActive(atmRow?.CE?.expiryDate, now, isCommodity) &&
-    expiryIsActive(atmRow?.PE?.expiryDate, now, isCommodity);
-
-  const candidateSide = reversal.side;
-  const quote = candidateSide
-    ? liquidQuote(atmRow?.[candidateSide], minVolume)
-    : { valid: false, bid: NaN, ask: NaN, spreadPct: Infinity };
-
-  let plan = null;
-  let blockedByWall = null;
-  let riskBoundReason = null;
-  if (candidateSide && reversal.triggered && Number.isFinite(reversal.swingInvalidation)) {
-    const dir = candidateSide === "CE" ? 1 : -1;
-    const riskPoints = dir * (spot - reversal.swingInvalidation);
-    const { minRiskPoints, maxRiskPoints } = resolveReversalRiskBounds(spot, { isIndex, isCommodity });
-    if (riskPoints <= 0) {
-      riskBoundReason = "Current spot has already breached the sweep invalidation level.";
-    } else if (riskPoints < minRiskPoints) {
-      riskBoundReason = `Reversal stop-loss (${round(riskPoints)} pts) is too tight (< ${round(minRiskPoints)} pts) — likely 5m noise.`;
-    } else if (riskPoints > maxRiskPoints) {
-      riskBoundReason = `Reversal stop-loss (${round(riskPoints)} pts) is too wide (> ${round(maxRiskPoints)} pts) — skip chasing.`;
-    } else {
-      const walls = (candidateSide === "CE" ? resistance : support)
-        .filter((lvl) => Number.isFinite(lvl) && dir * (lvl - spot) > 0)
-        .sort((a, b) => dir * (a - b));
-      const buffer = Number.isFinite(pitch) && pitch > 0 ? pitch * 0.05 : 0;
-      const target1Spot = walls[0] != null
-        ? walls[0] - dir * buffer
-        : spot + dir * riskPoints * minRiskReward;
-      const target2Spot = walls[1] != null
-        ? walls[1] - dir * buffer
-        : spot + dir * riskPoints * (minRiskReward + 1);
-
-      const leg = atmRow?.[candidateSide];
-      const expiryMs = marketTimestamp(`${leg?.expiryDate} ${isCommodity ? "23:30:00" : "15:30:00"}`);
-      const tYears = Number.isFinite(expiryMs)
-        ? Math.max(0.0005, (expiryMs - now) / (365 * 86_400_000))
-        : 7 / 365;
-      const greeks = calcOptionGreeks({
-        spot,
-        strike: atm,
-        tYears,
-        iv: leg?.impliedVolatility || 0,
-        side: candidateSide,
-      });
-      const effectiveDelta = Number.isFinite(greeks.delta)
-        ? Math.min(0.95, Math.max(0.1, Math.abs(greeks.delta)))
-        : 0.5;
-      const sessionMinutes = isCommodity ? 14 * 60 + 30 : 375;
-      const maxHoldTheta = Number.isFinite(greeks.thetaDaily)
-        ? round(Math.abs(greeks.thetaDaily) * (40 / sessionMinutes))
-        : null;
-      const estRoundTripCost = Number.isFinite(quote.ask) && quote.ask > 0
-        ? Math.max(MIN_ROUND_TRIP_COST, round(quote.ask * ROUND_TRIP_COST_PCT))
-        : 0;
-      const candidatePlan = buildPositionPlan({
-        side: candidateSide,
-        entryPrice: quote.ask,
-        spot,
-        invalidationSpot: reversal.swingInvalidation,
-        targetSpot: target1Spot,
-        target2Spot,
-        delta: effectiveDelta,
-        roundTripCost: estRoundTripCost,
-      });
-      if (candidatePlan && candidatePlan.riskRewardRatio >= minRiskReward) {
-        plan = { ...candidatePlan, eligible: true, greeks, maxHoldTheta };
-      } else if (walls[0] != null) {
-        blockedByWall = walls[0];
-      }
-    }
-  }
-
-  const oiAgrees = reversal.direction !== 0 && activity.bias === reversal.direction;
-  const oiConflict = reversal.direction !== 0 && activity.bias === -reversal.direction;
+    spot > 0;
 
   let rawSignal = "NO TRADE";
-  if (
-    marketReady &&
-    candleFresh &&
-    reversal.triggered &&
-    quote.valid &&
-    plan?.riskRewardRatio >= minRiskReward
-  ) {
-    rawSignal = reversal.direction === 1 ? "BUY CALL" : "BUY PUT";
+  if (marketReady && candleFresh && chart.triggered) {
+    rawSignal = chart.direction === 1 ? "BUY CALL" : "BUY PUT";
   }
 
   const side = rawSignal === "BUY CALL" ? "CE" : rawSignal === "BUY PUT" ? "PE" : null;
-  const contract = side
-    ? { strike: atm, side, expiry: atmRow?.[side]?.expiryDate, ...quote }
-    : null;
+  const leg = side ? atmRow?.[side] : null;
+  const quote = side ? liquidQuote(leg, minVolume) : { valid: false, bid: NaN, ask: NaN, spreadPct: Infinity };
 
-  let score = 0;
-  if (reversal.triggered) score += 45;
-  if (reversal.bosConfirmed) score += 15;
-  if (oiAgrees) score += 20;
-  if (quote.valid && plan?.riskRewardRatio >= minRiskReward) score += 20;
-  const strength = Math.min(100, Math.round(score));
+  let contract = null;
+  let plan = null;
+  if (side && Number.isFinite(chart.stopSpot) && Number.isFinite(chart.target1Spot)) {
+    const expiryMs = marketTimestamp(`${leg?.expiryDate} ${isCommodity ? "23:30:00" : "15:30:00"}`);
+    const tYears = Number.isFinite(expiryMs)
+      ? Math.max(0.0005, (expiryMs - now) / (365 * 86_400_000))
+      : 7 / 365;
+    const greeks = leg
+      ? calcOptionGreeks({ spot, strike: atm, tYears, iv: leg.impliedVolatility || 0, side })
+      : null;
+    const effectiveDelta = greeks && Number.isFinite(greeks.delta)
+      ? Math.min(0.95, Math.max(0.1, Math.abs(greeks.delta)))
+      : 0.5;
+    const sessionMinutes = isCommodity ? 14 * 60 + 30 : 375;
+    const maxHoldTheta = greeks && Number.isFinite(greeks.thetaDaily)
+      ? round(Math.abs(greeks.thetaDaily) * (60 / sessionMinutes))
+      : null;
+
+    if (quote.valid) {
+      const estRoundTripCost = Math.max(MIN_ROUND_TRIP_COST, round(quote.ask * ROUND_TRIP_COST_PCT));
+      const optPlan = buildPositionPlan({
+        side,
+        entryPrice: quote.ask,
+        spot,
+        invalidationSpot: chart.stopSpot,
+        targetSpot: chart.target1Spot,
+        target2Spot: chart.target2Spot,
+        delta: effectiveDelta,
+        roundTripCost: estRoundTripCost,
+      });
+      if (optPlan) {
+        plan = { ...optPlan, eligible: true, chartOnly: true, quoteVerified: true, greeks, maxHoldTheta };
+      }
+      contract = { strike: atm, side, expiry: leg?.expiryDate, ...quote };
+    } else {
+      // Chart-only fallback plan: never drop a valid chart signal because of missing/wide option quote
+      contract = {
+        strike: atm,
+        side,
+        expiry: leg?.expiryDate ?? null,
+        bid: Number.isFinite(quote.bid) ? quote.bid : null,
+        ask: Number.isFinite(quote.ask) ? quote.ask : null,
+        spreadPct: Number.isFinite(quote.spreadPct) ? quote.spreadPct : null,
+        valid: false,
+      };
+      plan = {
+        side,
+        entryPrice: leg?.lastPrice > 0 ? round(leg.lastPrice) : null,
+        entrySpot: round(spot),
+        invalidationSpot: chart.stopSpot,
+        targetSpot: chart.target1Spot,
+        target2Spot: chart.target2Spot,
+        stopLoss: null,
+        target1: null,
+        target2: null,
+        maxRisk: null,
+        riskRewardRatio: chart.target1R,
+        eligible: true,
+        chartOnly: true,
+        quoteVerified: false,
+        delta: round(effectiveDelta, 2),
+        roundTripCost: null,
+        greeks,
+        maxHoldTheta,
+      };
+    }
+  }
+
+  const passedCount = chart.checklist.filter((c) => c.passed).length;
+  const strength = Math.round((passedCount / chart.checklist.length) * 100);
   const strengthLabel = strength >= 75 ? "Strong" : strength >= 50 ? "Moderate" : "Weak";
 
   let reason;
-  if (!marketReady) {
-    reason = !quoteFresh
-      ? "Option chain quote is stale — waiting for a fresh snapshot."
-      : expiryAfternoonBlocked
-        ? "Expiry-day afternoon cutoff reached — avoiding 0DTE theta decay."
-        : "Waiting for active market session and valid expiry.";
-  } else if (!reversal.triggered) {
-    reason = reversal.reason;
+  if (rawSignal !== "NO TRADE") {
+    const quoteNote = quote.valid ? "" : " (Chart-only: verify live ATM bid-ask before entering.)";
+    reason = `${chart.reason}${quoteNote}`;
+  } else if (!marketReady) {
+    reason = context.marketOpen !== true
+      ? `Market closed. Last chart status: ${chart.blocker ?? chart.reason}`
+      : `Outside trading entry hours. Last chart status: ${chart.blocker ?? chart.reason}`;
   } else if (!candleFresh) {
-    reason = "Latest 5m reversal candle is stale (> 10m old) — waiting for fresh candles.";
-  } else if (!quote.valid) {
-    reason = `${candidateSide} option quote is illiquid or bid-ask spread exceeds 3%.`;
-  } else if (!plan) {
-    reason = riskBoundReason
-      ?? (blockedByWall != null
-        ? `Opposing OI wall at ${blockedByWall} leaves less than 1:${minRiskReward} reversal risk-to-reward.`
-        : `No valid sweep stop-loss or 1:${minRiskReward} risk-to-reward.`);
+    reason = "Latest 5m chart trigger candle is stale (> 10m old) — waiting for fresh 5m close.";
   } else {
-    const conflictNote = oiConflict
-      ? " (Warning: inferred option-chain flow still opposes reversal.)"
-      : oiAgrees
-        ? " (Option-chain flow agrees.)"
-        : "";
-    const tsNote = context.timestampSource === "local"
-      ? " (Note: tick used local receipt time.)"
-      : "";
-    reason = `${reversal.reason} SL ${reversal.swingInvalidation}.${conflictNote}${tsNote}`;
+    reason = chart.reason;
   }
 
   const signal =
     rawSignal === "BUY CALL"
-      ? "REVERSAL BUY CALL (CE) — 5m Sweep Reclaim"
+      ? "CHART BUY CALL (CE) — 15m/5m EMA + VWAP + ADX"
       : rawSignal === "BUY PUT"
-        ? "REVERSAL BUY PUT (PE) — 5m Sweep Rejection"
-        : reversal.stage === "WAITING_CONFIRMATION"
-          ? `BOTTOM/TOP WATCH (${reversal.side === "CE" ? "CALL" : "PUT"}) — Awaiting 5m Close`
-          : "WAIT — No 5m reversal setup";
-
-  const checklist = [
-    { id: "sweepReclaim", label: "5m sweep & reclaim at support/resistance", passed: reversal.triggered },
-    { id: "bodyConviction", label: "5m close has directional body (>= 45%)", passed: reversal.triggered },
-    { id: "bos", label: "5m structure break beyond previous bar", passed: reversal.bosConfirmed },
-    { id: "oiNoConflict", label: "Option-chain flow does not oppose reversal", passed: !oiConflict },
-    { id: "slTarget", label: `Tight sweep SL & 1:${minRiskReward} net target`, passed: Boolean(plan) },
-    { id: "liquidity", label: "Option quote liquid (spread ≤ 3%)", passed: quote.valid },
-  ];
+        ? "CHART BUY PUT (PE) — 15m/5m EMA + VWAP + ADX"
+        : chart.direction === 1
+          ? `WAIT (CALL BIAS) — ${chart.blocker ?? "Awaiting 5m trigger"}`
+          : chart.direction === -1
+            ? `WAIT (PUT BIAS) — ${chart.blocker ?? "Awaiting 5m trigger"}`
+            : `WAIT — ${chart.blocker ?? "No clear 15m trend"}`;
 
   const oiChangeBiasLabel =
     activity.bias === 1
@@ -1099,13 +986,10 @@ function generateReversalSignal(rows, atm, pcr, spot, context = {}) {
     distToSup,
     timestampSource: context.timestampSource ?? null,
     emaStrategy: null,
-    reversalStrategy: {
-      mode: "reversal",
-      intervalMinutes: REVERSAL_INTERVAL_MINUTES,
-      minRiskReward,
-      ...reversal,
-      checklist,
-      riskRewardRatio: plan?.riskRewardRatio ?? minRiskReward,
+    chartStrategy: {
+      mode: "chart",
+      ...chart,
+      riskRewardRatio: plan?.riskRewardRatio ?? chart.target1R,
     },
   };
 }

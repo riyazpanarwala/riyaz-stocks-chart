@@ -123,7 +123,7 @@ export default function App({ initialSymbol = null }) {
   const [instrument,     setInstrument]     = useState(() => initialSymbol ?? FO_LIST[0]);
   const [scalpMode,      setScalpMode]      = useState(false);
   const [signalInterval, setSignalInterval] = useState(5);
-  const [signalMode,     setSignalMode]     = useState("scalp");
+  const [signalMode,     setSignalMode]     = useState("chart");
   const [activeTab,      setActiveTab]      = useState("oi");
   const [selectedExpiry, setSelectedExpiry] = useState(null);
   const [premiumSelection, setPremiumSelection] = useState(null);
@@ -290,7 +290,7 @@ export default function App({ initialSymbol = null }) {
   useEffect(() => {
     if (!sig || (sig.rawSignal !== "BUY CALL" && sig.rawSignal !== "BUY PUT")) return;
     if (!sig.contract || !sig.tradePlan) return;
-    const triggerCandleTs = sig.emaStrategy?.entry1m?.triggerCandleTs ?? sig.reversalStrategy?.triggerCandleTs ?? null;
+    const triggerCandleTs = sig.emaStrategy?.entry1m?.triggerCandleTs ?? sig.chartStrategy?.triggerCandleTs ?? null;
     const key = `${instrument?.symbol}:${activeExpiry}:${sig.contract.side}:${sig.contract.strike}:${triggerCandleTs ?? "na"}`;
     if (key === lastTelegramSignalRef.current) return;
     lastTelegramSignalRef.current = key;
@@ -418,19 +418,18 @@ export default function App({ initialSymbol = null }) {
               })}
             </div>
 
-            {/* Strategy Mode Toggle: Intraday (15m) vs Scalp (5m) vs Reversal (5m) */}
+            {/* Strategy Mode Toggle: Chart 5m (backtest winner) vs Scalp (5m) */}
             <div
-              title="Strategy mode: Intraday uses 15m trend + OI wall targets; Scalp uses 5m trend + quick spot targets; Reversal uses 5m sweep & reclaim at OI support/resistance (min 1:2.0 R:R)"
+              title="Strategy mode: Chart 5m uses pure chart 15m/5m EMA + VWAP + ADX>=20 + ATR SL (1:2.0R); Scalp 5m uses 5m EMA + ADX>=20 + VWAP + 1m cross-and-return"
               style={{
                 display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
-                border: `1px solid ${signalMode === "scalp" ? C.yellow : signalMode === "reversal" ? C.purple : C.border}`,
+                border: `1px solid ${signalMode === "chart" ? "#2dd4bf" : C.yellow}`,
                 borderRadius: 7, padding: 2, background: C.surface,
               }}
             >
               {[
-                { id: "intraday", label: "Intraday 15m", activeBg: "#14253d", activeColor: C.blue },
+                { id: "chart", label: "Chart 5m", activeBg: "#0d2b24", activeColor: "#2dd4bf" },
                 { id: "scalp", label: "Scalp 5m", activeBg: "#2e240b", activeColor: C.yellow },
-                { id: "reversal", label: "Reversal 5m", activeBg: "#231433", activeColor: C.purple },
               ].map((m) => {
                 const active = signalMode === m.id;
                 return (
