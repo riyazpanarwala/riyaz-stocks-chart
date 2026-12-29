@@ -189,3 +189,21 @@ test("buildBreakoutPlan preserves validated signalPlan levels verbatim when prov
   assert.equal(plan.riskRewardRatio, 2.48);
   assert.equal(plan.eligible, true);
 });
+
+test("buildBreakoutPlan honors custom minOptRiskPct and maxOptRiskPct for scalp SL buffer", () => {
+  const plan = buildBreakoutPlan({
+    signalKey: "NIFTY|29-DEC-2026|PE|25400",
+    isBull: false,
+    spot: 25330,
+    pitch: 50,
+    ltp: 84.8,
+    ask: 84.8,
+    estDelta: 0.62,
+    minOptRiskPct: 0.16,
+    maxOptRiskPct: 0.20,
+    spotStopOverride: 25342, // 12-pt spot risk -> 12 * 0.62 = 7.44 pts, floored up to 16% (~14 pts)
+  });
+  assert.equal(plan.spotRisk, 12);
+  assert.equal(plan.optStop, 71); // 84.8 - 14 = 70.8 -> rounded to 71
+  assert.ok(plan.entryOptionPrice - plan.optStop >= 13);
+});

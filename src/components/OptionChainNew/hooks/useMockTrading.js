@@ -109,7 +109,9 @@ export function useMockTrading({
       ?? sig?.reversalStrategy?.triggerCandleTs
       ?? "";
     const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}${triggerToken ? `|${triggerToken}` : ""}`;
-    const maxOptRiskPct = sig?.emaStrategy?.mode === "scalp" ? 0.15 : 0.20;
+    const isScalp = sig?.emaStrategy?.mode === "scalp";
+    const minOptRiskPct = isScalp ? 0.16 : 0.12;
+    const maxOptRiskPct = 0.20;
     const spotStopOverride = !activeBreakout && Number.isFinite(sig?.tradePlan?.invalidationSpot)
       ? sig.tradePlan.invalidationSpot
       : null;
@@ -128,6 +130,7 @@ export function useMockTrading({
       ltp,
       ask,
       estDelta,
+      minOptRiskPct,
       maxOptRiskPct,
       spotStopOverride,
       signalPlan: matchingSignalPlan,

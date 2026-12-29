@@ -77,6 +77,7 @@ export function buildBreakoutPlan({
   ltp = 0,
   ask = 0,
   estDelta = 0.5,
+  minOptRiskPct = 0.12,
   maxOptRiskPct = 0.20,
   spotStopOverride = null,
   signalPlan = null,
@@ -122,9 +123,11 @@ export function buildBreakoutPlan({
   const spotTgt1 = isBull ? Math.round(spot + spotRisk * 1.5) : Math.round(spot - spotRisk * 1.5);
   const spotTgt2 = isBull ? Math.round(spot + spotRisk * 2.2) : Math.round(spot - spotRisk * 2.2);
 
-  // Enforce a 12% minimum noise buffer AND cap option SL at maxOptRiskPct
-  // (20% Intraday default, 15% Scalp) so one stopped trade can't wipe out ~35% of premium.
-  const minOptRisk = entryOptionPrice > 0 ? entryOptionPrice * 0.12 : 0;
+  // Enforce a minimum noise buffer (default 12%, 16% for scalp) AND cap option SL
+  // at maxOptRiskPct (20%) so normal bid-ask spread / small noise wicks don't stop out valid entries.
+  const minOptRisk = entryOptionPrice > 0 && minOptRiskPct > 0
+    ? entryOptionPrice * minOptRiskPct
+    : 0;
   const maxOptRisk = entryOptionPrice > 0 && maxOptRiskPct > 0
     ? entryOptionPrice * maxOptRiskPct
     : Infinity;
@@ -147,7 +150,9 @@ export function buildBreakoutPlan({
       })
     : null;
 
-  const optStop = positionPlan ? Math.max(1, Math.round(positionPlan.stopLoss)) : Math.max(1, Math.round(entryOptionPrice - optRisk));
+  const optStop = positionPlan
+    ? Math.max(1, Math.round(Math.min(positionPlan.stopLoss, entryOptionPrice - optRisk)))
+    : Math.max(1, Math.round(entryOptionPrice - optRisk));
   const optTgt1 = positionPlan ? Math.round(positionPlan.target1) : Math.round(entryOptionPrice + optRisk * 1.5);
   const optTgt2 = positionPlan ? Math.round(positionPlan.target2) : Math.round(entryOptionPrice + optRisk * 2.2);
 

@@ -750,7 +750,8 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
     ? { strike: atm, side, expiry: atmRow?.[side]?.expiryDate, ...quote }
     : null;
 
-  // Compute rule score (0–100)
+  // Compute rule score (0–100). Cap softer 1m EMA_TOUCH fallback at 60 (Moderate)
+  // so auto-mock (65%+) only enters on full cross-and-return confirmations.
   let score = 0;
   if (trend15m.direction !== 0) score += 30;
   if (trend15m.emaAligned) score += 15;
@@ -758,7 +759,8 @@ export function generateSignal(rows, atm, pcr, spot, context = {}) {
   if (entry1m.triggered) score += 25;
   if (entry1m.triggered && entry1m.momentumOk) score += 10;
   if (quote.valid && plan?.eligible) score += 10;
-  const strength = Math.min(100, Math.round(score));
+  const maxScore = entry1m.triggered && entry1m.entryType === "EMA_TOUCH" ? 60 : 100;
+  const strength = Math.min(maxScore, Math.round(score));
 
   const strengthLabel =
     strength >= 75 ? "Strong" : strength >= 50 ? "Moderate" : "Weak";

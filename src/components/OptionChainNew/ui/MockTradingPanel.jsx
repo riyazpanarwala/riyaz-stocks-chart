@@ -448,12 +448,13 @@ export function MockTradingPanel({
                       <td style={{ padding: "7px 8px", color: C.text }}>₹{t.entryPrice.toFixed(1)}</td>
                       <td style={{ padding: "7px 8px", color: C.text }}>{live > 0 ? `₹${live.toFixed(1)}` : "—"}</td>
                       <td style={{ padding: "7px 8px", fontSize: 10 }}>
-                        <span style={{ color: C.red }}>₹{t.t1Hit ? t.trailingStop : t.optStop}</span>
+                        <span style={{ color: C.red }}>₹{t.t1Hit || t.beLocked ? t.trailingStop : t.optStop}</span>
                         {" / "}
                         <span style={{ color: C.green }}>₹{t.optTgt1}</span>
                         {" / "}
                         <span style={{ color: C.green }}>₹{t.optTgt2}</span>
-                        {t.t1Hit && <div style={{ fontSize: 9, color: C.yellow, fontWeight: 700 }}>T1 Hit · Trail BE</div>}
+                        {t.t1Hit && <div style={{ fontSize: 9, color: C.yellow, fontWeight: 700 }}>T1 Hit · Profit Lock</div>}
+                        {!t.t1Hit && t.beLocked && <div style={{ fontSize: 9, color: C.yellow, fontWeight: 700 }}>BE Locked · Cost</div>}
                       </td>
                       <td style={{ padding: "7px 8px", fontSize: 10 }}>
                         <span style={{ color: C.green }}>₹{(t.maxPrice ?? t.entryPrice).toFixed(1)}</span>

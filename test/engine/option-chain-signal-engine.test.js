@@ -528,6 +528,8 @@ test("EMA 9/15 Strategy: 1m EMA touch-and-reject triggers BUY PUT without full c
   });
   assert.equal(sig.rawSignal, "BUY PUT");
   assert.equal(sig.emaStrategy.entry1m.entryType, "EMA_TOUCH");
+  assert.equal(sig.strength, 60);
+  assert.equal(sig.strengthLabel, "Moderate");
   assert.equal(sig.tradePlan.invalidationSpot, 24560);
 });
 

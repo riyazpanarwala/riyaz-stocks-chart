@@ -37,6 +37,8 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
+export const BREAKEVEN_TRIGGER_RATIO = 0.65;
+
 export const DEFAULT_AUTO_LIMITS = {
   maxDailyAutoTrades: 10,
   maxConsecutiveLosses: 3,
@@ -236,6 +238,8 @@ export function createMockTrade({
     optTgt2: plan.optTgt2,
     strength,
     triggerTitle,
+    beLocked: false,
+    beLockedAt: null,
     t1Hit: false,
     t1HitAt: null,
     trailingStop: null,
@@ -293,7 +297,20 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
     }
   }
 
-  // Check Target 1 hit to activate profit-lock trailing stop (+40% of T1 gain)
+  // Check early breakeven trigger (65% of the way to T1) to protect against theta/reversals
+  if (hasOpt && !next.t1Hit && !next.beLocked && next.optTgt1 > next.entryPrice) {
+    const beTrigger = round2(next.entryPrice + (next.optTgt1 - next.entryPrice) * BREAKEVEN_TRIGGER_RATIO);
+    if (liveOptionPrice >= beTrigger) {
+      next = {
+        ...next,
+        beLocked: true,
+        beLockedAt: now,
+        trailingStop: next.entryPrice,
+      };
+    }
+  }
+
+  // Check Target 1 hit to activate profit-lock trailing stop (+60% of T1 gain)
   // Use live option price when available; fall back to spot only when option quote is unavailable
   if (!next.t1Hit) {
     const hitT1 = hasOpt
@@ -312,18 +329,29 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
     }
   }
 
-  // 1. Stop loss (or profit-lock trailing stop if T1 was already hit)
+  // 1. Stop loss (or breakeven / profit-lock trailing stop if activated)
   if (!next.t1Hit) {
-    const hitSl = hasOpt
-      ? liveOptionPrice <= next.optStop
-      : (hasSpot && (isBull ? spot <= next.spotStop : spot >= next.spotStop));
-    if (hitSl) {
-      return closeMockTradeManually(next, {
-        spot,
-        liveOptionPrice: hasOpt ? liveOptionPrice : next.optStop,
-        reason: "STOP_LOSS",
-        now,
-      });
+    if (next.beLocked && hasOpt && next.trailingStop != null) {
+      if (liveOptionPrice <= next.trailingStop) {
+        return closeMockTradeManually(next, {
+          spot,
+          liveOptionPrice,
+          reason: "BREAKEVEN_TRAIL",
+          now,
+        });
+      }
+    } else {
+      const hitSl = hasOpt
+        ? liveOptionPrice <= next.optStop
+        : (hasSpot && (isBull ? spot <= next.spotStop : spot >= next.spotStop));
+      if (hitSl) {
+        return closeMockTradeManually(next, {
+          spot,
+          liveOptionPrice: hasOpt ? liveOptionPrice : next.optStop,
+          reason: "STOP_LOSS",
+          now,
+        });
+      }
     }
   } else if (hasOpt && next.trailingStop != null && liveOptionPrice <= next.trailingStop) {
     return closeMockTradeManually(next, {

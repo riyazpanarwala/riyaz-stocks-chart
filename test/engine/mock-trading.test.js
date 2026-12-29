@@ -323,3 +323,51 @@ test("getAutoMockBlockStatus and estimateMockChargesRs report cooldowns, caps, a
   const readyStatus = getAutoMockBlockStatus([closedWin], { now: 6 * 60_000 });
   assert.equal(readyStatus.blocked, false);
 });
+
+test("evaluateMockTradeTick locks breakeven at 65% of T1 and exits with BREAKEVEN_TRAIL on reversal", () => {
+  const trade = createMockTrade({
+    signalKey: "NIFTY|29-DEC-2026|PE|25300",
+    symbol: "NIFTY",
+    expiry: "29-DEC-2026",
+    side: "PE",
+    strike: 25300,
+    lotSize: 65,
+    lots: 1,
+    plan: {
+      entrySpot: 25273,
+      entryOptionPrice: 56.5,
+      spotStop: 25290,
+      spotTgt1: 25250,
+      spotTgt2: 25230,
+      optStop: 49,
+      optTgt1: 68,
+      optTgt2: 74,
+    },
+    now: 1000,
+  });
+
+  // Below 65% trigger (56.5 + 11.5 * 0.65 = 63.98): stays unlocked
+  const belowBe = evaluateMockTradeTick(trade, { spot: 25265, liveOptionPrice: 63.0, now: 2000 });
+  assert.equal(belowBe.beLocked, false);
+  assert.equal(belowBe.trailingStop, null);
+
+  // At MFE ₹65.3 (>= ₹63.98): locks SL to entry ₹56.5
+  const beLocked = evaluateMockTradeTick(belowBe, { spot: 25260, liveOptionPrice: 65.3, now: 3000 });
+  assert.equal(beLocked.status, "OPEN");
+  assert.equal(beLocked.beLocked, true);
+  assert.equal(beLocked.t1Hit, false);
+  assert.equal(beLocked.trailingStop, 56.5);
+
+  // Pullback to entry ₹56.5 closes with BREAKEVEN_TRAIL instead of hitting SL ₹49
+  const beExit = evaluateMockTradeTick(beLocked, { spot: 25273, liveOptionPrice: 56.5, now: 4000 });
+  assert.equal(beExit.status, "CLOSED");
+  assert.equal(beExit.exitReason, "BREAKEVEN_TRAIL");
+  assert.equal(beExit.pnlPts, 0);
+  assert.equal(beExit.pnlRs, 0);
+
+  // If trade continues to T1 after BE lock, trailingStop upgrades to +60% profit lock
+  const t1Hit = evaluateMockTradeTick(beLocked, { spot: 25248, liveOptionPrice: 68.5, now: 4000 });
+  assert.equal(t1Hit.status, "OPEN");
+  assert.equal(t1Hit.t1Hit, true);
+  assert.equal(t1Hit.trailingStop, 63.4); // 56.5 + (68 - 56.5) * 0.6 = 63.4
+});
