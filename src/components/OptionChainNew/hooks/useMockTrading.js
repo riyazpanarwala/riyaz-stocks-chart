@@ -63,13 +63,17 @@ export function useMockTrading({
   const [selectedDateKey, setSelectedDateKey] = useState(todayDateKey);
   const [autoMock, setAutoMock] = useState(() => readStorage(SETTINGS_KEY, { autoMock: true, lots: 1 }).autoMock ?? true);
   const [lots, setLots] = useState(() => readStorage(SETTINGS_KEY, { autoMock: true, lots: 1 }).lots ?? 1);
+  const [pauseOverrideDate, setPauseOverrideDate] = useState(
+    () => readStorage(SETTINGS_KEY, { autoMock: true, lots: 1, pauseOverrideDate: null }).pauseOverrideDate ?? null
+  );
+  const pauseOverride = pauseOverrideDate === todayDateKey;
   const lastEnteredSignalRef = useRef(null);
   const signalFirstSeenRef = useRef({ key: null, at: null });
 
   // Persist settings
   useEffect(() => {
-    writeStorage(SETTINGS_KEY, { autoMock, lots });
-  }, [autoMock, lots]);
+    writeStorage(SETTINGS_KEY, { autoMock, lots, pauseOverrideDate });
+  }, [autoMock, lots, pauseOverrideDate]);
 
   // Persist trades for today
   useEffect(() => {
@@ -151,8 +155,8 @@ export function useMockTrading({
   }, [rows, spot, atm, sig, breakoutSignals, instrument, activeExpiry, marketOpen, now]);
 
   const autoMockStatus = useMemo(
-    () => getAutoMockBlockStatus(trades, { now, strength: activeSignalInfo?.strength }),
-    [trades, now, activeSignalInfo?.strength]
+    () => getAutoMockBlockStatus(trades, { now, strength: activeSignalInfo?.strength, overridePause: pauseOverride }),
+    [trades, now, activeSignalInfo?.strength, pauseOverride]
   );
 
   // Track when each signalKey first became eligible and reset refs when signal clears
@@ -181,6 +185,7 @@ export function useMockTrading({
       now,
       signalFirstSeenAt,
       strength: activeSignalInfo.strength,
+      overridePause: pauseOverride,
     })) return;
 
     lastEnteredSignalRef.current = signalKey;
@@ -193,7 +198,7 @@ export function useMockTrading({
       if (prev.some((t) => t.status === "OPEN" || t.signalKey === signalKey)) return prev;
       return [trade, ...prev];
     });
-  }, [autoMock, activeSignalInfo, marketOpen, trades, lots, now]);
+  }, [autoMock, activeSignalInfo, marketOpen, trades, lots, pauseOverride, now]);
 
   // Map live option prices for all open trades matching current symbol & expiry
   const livePricesById = useMemo(() => {
@@ -303,7 +308,16 @@ export function useMockTrading({
 
   const clearTodayTrades = useCallback(() => {
     setTrades([]);
+    setPauseOverrideDate(null);
     lastEnteredSignalRef.current = null;
+  }, []);
+
+  const resumeAutoMock = useCallback(() => {
+    setPauseOverrideDate(todayDateKey);
+  }, [todayDateKey]);
+
+  const resetPauseOverride = useCallback(() => {
+    setPauseOverrideDate(null);
   }, []);
 
   const deleteTrade = useCallback((tradeId) => {
@@ -449,6 +463,9 @@ export function useMockTrading({
     livePricesById,
     autoMock,
     setAutoMock,
+    pauseOverride,
+    resumeAutoMock,
+    resetPauseOverride,
     lots,
     setLots,
     activeSignalInfo,

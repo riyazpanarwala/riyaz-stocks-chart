@@ -38,6 +38,9 @@ export function MockTradingPanel({
   livePricesById = {},
   autoMock,
   setAutoMock,
+  pauseOverride = false,
+  resumeAutoMock = null,
+  resetPauseOverride = null,
   lots,
   setLots,
   activeSignalInfo,
@@ -128,6 +131,25 @@ export function MockTradingPanel({
             >
               {autoMockStatus.label}
             </span>
+          )}
+
+          {autoMock && isViewingToday && pauseOverride && resetPauseOverride && (
+            <button
+              onClick={resetPauseOverride}
+              title="Click to restore daily loss / 3-consecutive-loss pause"
+              style={{
+                padding: "4px 9px",
+                borderRadius: 6,
+                fontSize: 10,
+                fontWeight: 700,
+                cursor: "pointer",
+                border: `1px solid ${C.yellow}`,
+                background: "#2b220a",
+                color: C.yellow,
+              }}
+            >
+              Resumed (Ignore Pause Today) ×
+            </button>
           )}
 
           <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: C.muted }}>
@@ -272,9 +294,28 @@ export function MockTradingPanel({
                 <span style={{ color: C.muted }}> — {noTradeDiagnostic.detail}</span>
               )}
             </div>
-            <span style={{ fontSize: 10, color: C.muted, fontFamily: "monospace" }}>
-              {noTradeDiagnostic.code}
-            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              {(noTradeDiagnostic.code === "CONSECUTIVE_LOSSES" || noTradeDiagnostic.code === "DAILY_LOSS_CAP") && resumeAutoMock && (
+                <button
+                  onClick={resumeAutoMock}
+                  style={{
+                    padding: "4px 10px",
+                    borderRadius: 5,
+                    cursor: "pointer",
+                    fontSize: 10,
+                    fontWeight: 700,
+                    border: `1px solid ${C.green}`,
+                    background: C.greenBg,
+                    color: C.green,
+                  }}
+                >
+                  Resume Auto-Mock (Keep Losses)
+                </button>
+              )}
+              <span style={{ fontSize: 10, color: C.muted, fontFamily: "monospace" }}>
+                {noTradeDiagnostic.code}
+              </span>
+            </div>
           </div>
         );
       })()}

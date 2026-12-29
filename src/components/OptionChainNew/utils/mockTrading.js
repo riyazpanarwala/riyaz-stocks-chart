@@ -55,6 +55,7 @@ export function getAutoMockBlockStatus(trades = [], options = {}) {
   const {
     now = Date.now(),
     strength = null,
+    overridePause = false,
     maxDailyAutoTrades = DEFAULT_AUTO_LIMITS.maxDailyAutoTrades,
     maxConsecutiveLosses = DEFAULT_AUTO_LIMITS.maxConsecutiveLosses,
     maxDailyLossRs = DEFAULT_AUTO_LIMITS.maxDailyLossRs,
@@ -78,7 +79,7 @@ export function getAutoMockBlockStatus(trades = [], options = {}) {
 
   if (closed.length > 0) {
     const realizedPnlRs = closed.reduce((sum, t) => sum + (t.pnlRs ?? 0), 0);
-    if (maxDailyLossRs > 0 && realizedPnlRs <= -Math.abs(maxDailyLossRs)) {
+    if (!overridePause && maxDailyLossRs > 0 && realizedPnlRs <= -Math.abs(maxDailyLossRs)) {
       return { blocked: true, reason: "DAILY_LOSS_CAP", label: `Paused: -₹${Math.abs(maxDailyLossRs)} daily loss cap`, remainingMs: 0 };
     }
 
@@ -87,7 +88,7 @@ export function getAutoMockBlockStatus(trades = [], options = {}) {
       if ((t.pnlRs ?? 0) < 0) consecutiveLosses += 1;
       else break;
     }
-    if (consecutiveLosses >= maxConsecutiveLosses) {
+    if (!overridePause && consecutiveLosses >= maxConsecutiveLosses) {
       return { blocked: true, reason: "CONSECUTIVE_LOSSES", label: `Paused: ${maxConsecutiveLosses} consecutive losses`, remainingMs: 0 };
     }
 
@@ -98,19 +99,19 @@ export function getAutoMockBlockStatus(trades = [], options = {}) {
         : latest.exitReason === "MANUAL_EXIT"
           ? manualExitCooldownMs
           : cooldownMs;
-    const waitMs = consecutiveLosses >= 2 ? Math.max(baseWaitMs, twoLossCooldownMs) : baseWaitMs;
+    const waitMs = !overridePause && consecutiveLosses >= 2 ? Math.max(baseWaitMs, twoLossCooldownMs) : baseWaitMs;
     if (Number.isFinite(latest.exitTime) && now - latest.exitTime < waitMs) {
       const remainingMs = waitMs - (now - latest.exitTime);
       const mins = Math.max(1, Math.ceil(remainingMs / 60_000));
       return {
         blocked: true,
         reason: "COOLDOWN",
-        label: `Cooldown: ${mins}m left${consecutiveLosses >= 2 ? " (2-loss)" : ""}`,
+        label: `Cooldown: ${mins}m left${!overridePause && consecutiveLosses >= 2 ? " (2-loss)" : ""}`,
         remainingMs,
       };
     }
 
-    if (consecutiveLosses >= 2 && Number.isFinite(Number(strength)) && Number(strength) < twoLossMinStrength) {
+    if (!overridePause && consecutiveLosses >= 2 && Number.isFinite(Number(strength)) && Number(strength) < twoLossMinStrength) {
       return {
         blocked: true,
         reason: "LOW_STRENGTH_AFTER_2_LOSSES",
@@ -143,6 +144,7 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
     now = Date.now(),
     signalFirstSeenAt = null,
     strength = null,
+    overridePause = false,
     maxDailyAutoTrades = DEFAULT_AUTO_LIMITS.maxDailyAutoTrades,
     maxConsecutiveLosses = DEFAULT_AUTO_LIMITS.maxConsecutiveLosses,
     maxDailyLossRs = DEFAULT_AUTO_LIMITS.maxDailyLossRs,
@@ -167,7 +169,7 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
 
   if (closed.length > 0) {
     const realizedPnlRs = closed.reduce((sum, t) => sum + (t.pnlRs ?? 0), 0);
-    if (maxDailyLossRs > 0 && realizedPnlRs <= -Math.abs(maxDailyLossRs)) {
+    if (!overridePause && maxDailyLossRs > 0 && realizedPnlRs <= -Math.abs(maxDailyLossRs)) {
       return false;
     }
 
@@ -176,10 +178,10 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
       if ((t.pnlRs ?? 0) < 0) consecutiveLosses += 1;
       else break;
     }
-    if (consecutiveLosses >= maxConsecutiveLosses) return false;
+    if (!overridePause && consecutiveLosses >= maxConsecutiveLosses) return false;
 
     // After 2 consecutive losses, require higher conviction (75%+) before taking a 3rd trade
-    if (consecutiveLosses >= 2 && Number.isFinite(Number(strength)) && Number(strength) < twoLossMinStrength) {
+    if (!overridePause && consecutiveLosses >= 2 && Number.isFinite(Number(strength)) && Number(strength) < twoLossMinStrength) {
       return false;
     }
 
@@ -190,7 +192,7 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
         : latest.exitReason === "MANUAL_EXIT"
           ? manualExitCooldownMs
           : cooldownMs;
-    const waitMs = consecutiveLosses >= 2 ? Math.max(baseWaitMs, twoLossCooldownMs) : baseWaitMs;
+    const waitMs = !overridePause && consecutiveLosses >= 2 ? Math.max(baseWaitMs, twoLossCooldownMs) : baseWaitMs;
     if (Number.isFinite(latest.exitTime) && now - latest.exitTime < waitMs) {
       return false;
     }

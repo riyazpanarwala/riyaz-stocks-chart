@@ -371,3 +371,31 @@ test("evaluateMockTradeTick locks breakeven at 65% of T1 and exits with BREAKEVE
   assert.equal(t1Hit.t1Hit, true);
   assert.equal(t1Hit.trailingStop, 63.4); // 56.5 + (68 - 56.5) * 0.6 = 63.4
 });
+
+test("overridePause keeps losses intact while resuming auto-mock after 3 consecutive losses", () => {
+  const threeLosses = [1, 2, 3].map((i) =>
+    closeMockTradeManually(
+      createMockTrade({
+        signalKey: `O${i}`, symbol: "NIFTY", expiry: "29-DEC-2026", side: "PE", strike: 25300 + i * 50,
+        lotSize: 65, lots: 1, plan: samplePlan, now: i * 1000,
+      }),
+      { spot: 25300, liveOptionPrice: 192, reason: "STOP_LOSS", now: i * 1000 + 500 }
+    )
+  );
+
+  // Without override: paused
+  assert.equal(getAutoMockBlockStatus(threeLosses, { now: 30 * 60_000 }).reason, "CONSECUTIVE_LOSSES");
+  assert.equal(canAutoEnterMockTrade(threeLosses, "NIFTY|29-DEC-2026|PE|25250", null, { now: 30 * 60_000, strength: 65 }), false);
+
+  // With override: resumed (still respects normal 15m STOP_LOSS cooldown, but ignores 3-loss/2-loss/daily-cap pauses)
+  assert.equal(getAutoMockBlockStatus(threeLosses, { now: 5 * 60_000, overridePause: true }).reason, "COOLDOWN");
+  assert.equal(getAutoMockBlockStatus(threeLosses, { now: 30 * 60_000, overridePause: true }).blocked, false);
+  assert.equal(
+    canAutoEnterMockTrade(threeLosses, "NIFTY|29-DEC-2026|PE|25250", null, {
+      now: 30 * 60_000,
+      strength: 65,
+      overridePause: true,
+    }),
+    true
+  );
+});
