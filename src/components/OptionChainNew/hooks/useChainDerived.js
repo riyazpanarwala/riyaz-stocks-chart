@@ -26,7 +26,7 @@ const SIGNAL_HOLD_MS = 60_000;
  *   lotSize?:     number,
  * }} opts
  */
-export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = false, selectedExpiry, scalpMode, lotSize = 1, symbol = "", candles = [], candles5m = [], candles15m = [], candles1m = [], signalMode = "chart", marketOpen = false, now, signalInterval = 5 }) {
+export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = false, selectedExpiry, scalpMode, lotSize = 1, symbol = "", candles = [], candles5m = [], candles15m = [], candles1m = [], signalMode = "both", marketOpen = false, now, signalInterval = 5 }) {
   // ── Parse current rows ─────────────────────────────────────
   const { rows, expiries, selectedExpiry: activeExpiry, underlyingValue } = useMemo(() => {
     if (!rawData) return { rows: [], expiries: [], selectedExpiry: null, underlyingValue: 0 };
@@ -109,63 +109,119 @@ export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = f
     [isIndex, isCommodity],
   );
 
-  // ── Top-level signal (with 60s hysteresis latch to prevent tick flicker) ──
-  const rawSig = useMemo(
-    () => (rows.length ? generateSignal(rows, atm, pcr, underlyingValue, {
+  // ── Parallel signals: Chart 5m + Scalp 5m (zero extra API calls) ──
+  const baseSigContext = useMemo(
+    () => ({
       prevRows: prevRawData?.expiry === rawData?.expiry ? prevRows : [],
-      prevSpot: prevRawData?.underlyingValue, expiry: activeExpiry, prevExpiry: isIndex ? prevRawData?.expiry : activeExpiry,
-      timestamp: rawData?.timestamp, prevTimestamp: prevRawData?.timestamp, timestampSource: rawData?.timestampSource ?? null, candles, candles5m, candles15m, candles1m, mode: signalMode, symbol, marketOpen, now, intervalMinutes: signalInterval, isIndex, isCommodity,
+      prevSpot: prevRawData?.underlyingValue,
+      expiry: activeExpiry,
+      prevExpiry: isIndex ? prevRawData?.expiry : activeExpiry,
+      timestamp: rawData?.timestamp,
+      prevTimestamp: prevRawData?.timestamp,
+      timestampSource: rawData?.timestampSource ?? null,
+      candles,
+      candles5m,
+      candles15m,
+      candles1m,
+      symbol,
+      marketOpen,
+      now,
+      intervalMinutes: signalInterval,
+      isIndex,
+      isCommodity,
       ...noiseThresholds,
-    }) : null),
-    [rows, atm, pcr, underlyingValue, prevRows, rawData, prevRawData, activeExpiry, isIndex, isCommodity, symbol, candles, candles5m, candles15m, candles1m, signalMode, marketOpen, now, signalInterval, noiseThresholds],
+    }),
+    [prevRows, rawData, prevRawData, activeExpiry, isIndex, isCommodity, symbol, candles, candles5m, candles15m, candles1m, marketOpen, now, signalInterval, noiseThresholds],
   );
 
-  const chainKey = `${activeExpiry || ""}:${signalInterval}:${signalMode}:${isCommodity}`;
-  const [latchedSig, setLatchedSig] = useState(null);
+  const chartRawSig = useMemo(
+    () => (rows.length ? generateSignal(rows, atm, pcr, underlyingValue, { ...baseSigContext, mode: "chart" }) : null),
+    [rows, atm, pcr, underlyingValue, baseSigContext],
+  );
+  const scalpRawSig = useMemo(
+    () => (rows.length ? generateSignal(rows, atm, pcr, underlyingValue, { ...baseSigContext, mode: "scalp" }) : null),
+    [rows, atm, pcr, underlyingValue, baseSigContext],
+  );
+
+  const chainKey = `${activeExpiry || ""}:${signalInterval}:${isCommodity}`;
+  const [latched, setLatched] = useState({ chart: null, scalp: null });
 
   useEffect(() => {
     const nowMs = now || Date.now();
-    if (!rawSig || !marketOpen || !beforeEntryCutoff(nowMs, isCommodity)) {
-      setLatchedSig(null);
+    if (!marketOpen || !beforeEntryCutoff(nowMs, isCommodity)) {
+      setLatched((prev) => (prev.chart === null && prev.scalp === null ? prev : { chart: null, scalp: null }));
       return;
     }
-    if (rawSig.rawSignal === "BUY CALL" || rawSig.rawSignal === "BUY PUT") {
-      setLatchedSig({ chainKey, sig: rawSig, lastSeenAt: nowMs });
-      return;
-    }
-    setLatchedSig((prev) => {
-      if (!prev) return null;
-      if (prev.chainKey !== chainKey || nowMs - prev.lastSeenAt > SIGNAL_HOLD_MS) return null;
-      return prev;
+    setLatched((prev) => {
+      const updateSlot = (slot, raw) => {
+        if (raw && (raw.rawSignal === "BUY CALL" || raw.rawSignal === "BUY PUT")) {
+          return { chainKey, sig: raw, lastSeenAt: nowMs };
+        }
+        if (slot && slot.chainKey === chainKey && nowMs - slot.lastSeenAt <= SIGNAL_HOLD_MS) {
+          return slot;
+        }
+        return null;
+      };
+      const nextChart = updateSlot(prev.chart, chartRawSig);
+      const nextScalp = updateSlot(prev.scalp, scalpRawSig);
+      if (nextChart === prev.chart && nextScalp === prev.scalp) return prev;
+      return { chart: nextChart, scalp: nextScalp };
     });
-  }, [rawSig, chainKey, marketOpen, isCommodity, now]);
+  }, [chartRawSig, scalpRawSig, chainKey, marketOpen, isCommodity, now]);
 
-  const sig = useMemo(() => {
-    if (!rawSig) return null;
-    if (rawSig.rawSignal === "BUY CALL" || rawSig.rawSignal === "BUY PUT") return { ...rawSig, isLatched: false };
+  const applyLatch = (raw, slot) => {
+    if (!raw) return null;
+    if (raw.rawSignal === "BUY CALL" || raw.rawSignal === "BUY PUT") return { ...raw, isLatched: false };
     const nowMs = now || Date.now();
     if (
       marketOpen &&
       beforeEntryCutoff(nowMs, isCommodity) &&
-      latchedSig &&
-      latchedSig.chainKey === chainKey &&
-      nowMs - latchedSig.lastSeenAt <= SIGNAL_HOLD_MS
+      slot &&
+      slot.chainKey === chainKey &&
+      nowMs - slot.lastSeenAt <= SIGNAL_HOLD_MS
     ) {
       return {
-        ...latchedSig.sig,
+        ...slot.sig,
         isLatched: true,
-        pcr: rawSig.pcr,
-        pcrBias: rawSig.pcrBias,
-        distToRes: rawSig.distToRes,
-        distToSup: rawSig.distToSup,
-        topSupport: rawSig.topSupport,
-        topResistance: rawSig.topResistance,
-        nearestSupport: rawSig.nearestSupport,
-        nearestResistance: rawSig.nearestResistance,
+        pcr: raw.pcr,
+        pcrBias: raw.pcrBias,
+        distToRes: raw.distToRes,
+        distToSup: raw.distToSup,
+        topSupport: raw.topSupport,
+        topResistance: raw.topResistance,
+        nearestSupport: raw.nearestSupport,
+        nearestResistance: raw.nearestResistance,
       };
     }
-    return rawSig;
-  }, [rawSig, latchedSig, chainKey, marketOpen, isCommodity, now]);
+    return raw;
+  };
+
+  const chartSig = useMemo(() => applyLatch(chartRawSig, latched.chart), [chartRawSig, latched.chart, chainKey, marketOpen, isCommodity, now]);
+  const scalpSig = useMemo(() => applyLatch(scalpRawSig, latched.scalp), [scalpRawSig, latched.scalp, chainKey, marketOpen, isCommodity, now]);
+
+  const sig = useMemo(() => {
+    if (signalMode === "scalp") return scalpSig;
+    if (signalMode === "chart") return chartSig;
+    // "both" parallel mode: pick active BUY CALL / BUY PUT (prefer fresh signal, then chartSig on tie)
+    const chartActive = chartSig?.rawSignal === "BUY CALL" || chartSig?.rawSignal === "BUY PUT";
+    const scalpActive = scalpSig?.rawSignal === "BUY CALL" || scalpSig?.rawSignal === "BUY PUT";
+    const confluence = chartActive && scalpActive && chartSig.rawSignal === scalpSig.rawSignal
+      ? chartSig.rawSignal
+      : null;
+    let primary = chartSig ?? scalpSig;
+    if (!chartActive && scalpActive) primary = scalpSig;
+    else if (chartActive && scalpActive && chartSig.isLatched && !scalpSig.isLatched) primary = scalpSig;
+    if (!primary) return null;
+    return {
+      ...primary,
+      strategyLabel: primary === scalpSig ? "Scalp 5m" : "Chart 5m",
+      bothSignals: {
+        chart: chartSig,
+        scalp: scalpSig,
+        confluence,
+      },
+    };
+  }, [signalMode, chartSig, scalpSig]);
 
   // ── Chart data (memoised without `sig` — avoids spurious recomputes) ──
   // FIX #4 (documentation): `sig` is intentionally excluded from this memo's
@@ -206,7 +262,7 @@ export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = f
   return {
     rows, prevRows, displayRows, prevDisplayRows,
     expiries, activeExpiry, underlyingValue,
-    atm, pcr, maxPain, sig, chartData,
+    atm, pcr, maxPain, sig, chartSig, scalpSig, chartData,
     straddleInfo, tYears,
     // Expose the active range so the UI label always matches the actual slice.
     activeRange: range,

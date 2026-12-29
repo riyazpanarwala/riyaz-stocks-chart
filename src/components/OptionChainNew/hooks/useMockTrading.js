@@ -108,12 +108,19 @@ export function useMockTrading({
     if (!selection || !selection.quote?.valid) return null;
 
     const { strike: recommendedStrike, side, ltp, ask, estDelta } = selection;
+    const isScalp = sig?.emaStrategy?.mode === "scalp";
+    const strategyLabel = activeBreakout
+      ? "Breakout"
+      : sig?.chartStrategy
+        ? "Chart 5m"
+        : isScalp
+          ? "Scalp 5m"
+          : (sig?.strategyLabel ?? "Directional");
     const triggerToken = activeBreakout?.id
       ?? sig?.emaStrategy?.entry1m?.triggerCandleTs
       ?? sig?.chartStrategy?.triggerCandleTs
       ?? "";
-    const signalKey = `${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}${triggerToken ? `|${triggerToken}` : ""}`;
-    const isScalp = sig?.emaStrategy?.mode === "scalp";
+    const signalKey = `${strategyLabel}|${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}${triggerToken ? `|${triggerToken}` : ""}`;
     const minOptRiskPct = isScalp ? 0.16 : 0.12;
     const maxOptRiskPct = 0.20;
     const spotStopOverride = !activeBreakout && Number.isFinite(sig?.tradePlan?.invalidationSpot)
@@ -149,7 +156,8 @@ export function useMockTrading({
       strike: recommendedStrike,
       lotSize: instrument.lot ?? 1,
       strength,
-      triggerTitle: activeBreakout?.title ?? sig?.reason ?? "Directional Signal",
+      strategyLabel,
+      triggerTitle: activeBreakout?.title ?? `[${strategyLabel}] ${sig?.reason ?? "Directional Signal"}`,
       plan,
     };
   }, [rows, spot, atm, sig, breakoutSignals, instrument, activeExpiry, marketOpen, now]);

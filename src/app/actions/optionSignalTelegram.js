@@ -20,9 +20,11 @@ function buildBuySignalMessage({
   trend15m,
   triggerCandleTs,
   reason,
+  strategyLabel,
 }) {
   const isCall = rawSignal === "BUY CALL";
-  const header = isCall ? "🟢 BUY CALL (CE) SIGNAL" : "🔴 BUY PUT (PE) SIGNAL";
+  const tag = strategyLabel ? ` [${strategyLabel}]` : "";
+  const header = isCall ? `🟢 BUY CALL (CE) SIGNAL${tag}` : `🔴 BUY PUT (PE) SIGNAL${tag}`;
   const istTime = new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
     day: "2-digit",
@@ -35,8 +37,9 @@ function buildBuySignalMessage({
 
   const lines = [
     header,
+    ...(strategyLabel ? [`Strategy: ${strategyLabel}`] : []),
     `Instrument: ${symbol || "—"} | Expiry: ${expiry || contract?.expiry || "—"}`,
-    `Contract: ${contract?.strike ?? "—"} ${contract?.side ?? ""}`.trim(),
+    `Contract: ${contract?.strike ?? "—"} ${contract?.side ?? ""}${contract?.strikeTag ? ` (${contract.strikeTag})` : ""}`.trim(),
     `Option Ask/Bid: ₹${fmt(contract?.ask)} / ₹${fmt(contract?.bid)} (Spread ${fmt(contract?.spreadPct, 2)}%)`,
     `Spot: ${fmt(spot, 1)} | 15m Trend: ${trend15m?.trend || "—"}`,
     "",
@@ -76,6 +79,7 @@ export async function sendOptionBuySignalTelegramAction(payload) {
   }
 
   const key = [
+    payload.strategyLabel || "",
     payload.symbol || "",
     payload.expiry || payload.contract.expiry || "",
     payload.contract.side,
@@ -103,9 +107,10 @@ export async function sendOptionBuySignalTelegramAction(payload) {
 
 function buildMockTradeMessage(trade) {
   const isCall = trade.side === "CE";
+  const tag = trade.strategyLabel ? ` [${trade.strategyLabel}]` : "";
   const header = isCall
-    ? "🧪 MOCK TRADE OPENED — BUY CALL (CE)"
-    : "🧪 MOCK TRADE OPENED — BUY PUT (PE)";
+    ? `🧪 MOCK TRADE OPENED — BUY CALL (CE)${tag}`
+    : `🧪 MOCK TRADE OPENED — BUY PUT (PE)${tag}`;
   const istTime = new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
     day: "2-digit",
@@ -122,6 +127,7 @@ function buildMockTradeMessage(trade) {
 
   const lines = [
     header,
+    ...(trade.strategyLabel ? [`Strategy: ${trade.strategyLabel}`] : []),
     `Instrument: ${trade.symbol || "—"} | Expiry: ${trade.expiry || "—"}`,
     `Contract: ${trade.strike ?? "—"} ${trade.side ?? ""}`.trim(),
     `Qty: ${trade.qty ?? "—"} (${trade.lots ?? 1}×${trade.lotSize ?? 1})`,

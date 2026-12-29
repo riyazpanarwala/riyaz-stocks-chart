@@ -48,8 +48,30 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
         </div>
       </div>
 
-      <div style={{ width: "100%", fontSize: 11, color: C.muted }}>{sig.reason}</div>
-      {sig.chartStrategy && (
+      <div style={{ width: "100%", fontSize: 11, color: C.muted, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        {sig.bothSignals?.confluence && (
+          <span style={{
+            fontSize: 10, fontWeight: 700, padding: "1px 7px", borderRadius: 4,
+            background: "#0d2a16", color: C.green, border: `1px solid ${C.green}55`,
+          }}>
+            ⚡ CONFLUENCE: BOTH {sig.bothSignals.confluence}
+          </span>
+        )}
+        {sig.strategyLabel && (
+          <span style={{
+            fontSize: 10, fontWeight: 600, padding: "1px 6px", borderRadius: 4,
+            background: sig.strategyLabel === "Chart 5m" ? "rgba(45,212,191,0.14)" : "rgba(210,153,34,0.14)",
+            color: sig.strategyLabel === "Chart 5m" ? "#2dd4bf" : C.yellow,
+            border: `1px solid ${sig.strategyLabel === "Chart 5m" ? "rgba(45,212,191,0.4)" : "rgba(210,153,34,0.4)"}`,
+          }}>
+            {sig.strategyLabel}
+          </span>
+        )}
+        <span>{sig.reason}</span>
+      </div>
+      {(sig.bothSignals?.chart?.chartStrategy || sig.chartStrategy) && (() => {
+        const cs = sig.bothSignals?.chart?.chartStrategy ?? sig.chartStrategy;
+        return (
         <div style={{
           width: "100%", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center",
           fontSize: 10, padding: "6px 8px", borderRadius: 6,
@@ -57,53 +79,57 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
         }}>
           <span style={{
             fontWeight: 700,
-            color: sig.chartStrategy.trend15m.trend === "BULLISH" ? C.green
-              : sig.chartStrategy.trend15m.trend === "BEARISH" ? C.red
+            color: cs.trend15m.trend === "BULLISH" ? C.green
+              : cs.trend15m.trend === "BEARISH" ? C.red
               : "#2dd4bf",
           }}>
-            Chart 15m/5m: {sig.chartStrategy.trend15m.trend}
+            Chart 15m/5m: {cs.trend15m.trend}
           </span>
           <span style={{ color: C.muted }}>
-            15m EMA9/15: <b style={{ color: C.text }}>{sig.chartStrategy.trend15m.ema9 ?? "—"}/{sig.chartStrategy.trend15m.ema15 ?? "—"}</b>
+            15m EMA9/15: <b style={{ color: C.text }}>{cs.trend15m.ema9 ?? "—"}/{cs.trend15m.ema15 ?? "—"}</b>
           </span>
           <span style={{ color: C.muted }}>
-            ADX: <b style={{ color: (sig.chartStrategy.trend15m.adx ?? 0) >= sig.chartStrategy.minAdx ? C.green : C.yellow }}>
-              {sig.chartStrategy.trend15m.adx ?? "—"}
+            ADX: <b style={{ color: (cs.trend15m.adx ?? 0) >= cs.minAdx ? C.green : C.yellow }}>
+              {cs.trend15m.adx ?? "—"}
             </b>
           </span>
           <span style={{ color: C.muted }}>
-            VWAP: <b style={{ color: C.text }}>{sig.chartStrategy.vwap?.value ?? "—"}</b>
+            VWAP: <b style={{ color: C.text }}>{cs.vwap?.value ?? "—"}</b>
           </span>
           <span style={{ color: C.muted }}>
-            ATR(5m): <b style={{ color: C.text }}>{sig.chartStrategy.atr5 ?? "—"}</b>
-            {sig.chartStrategy.riskPoints != null && (
-              <> ({sig.chartStrategy.riskPoints}pt SL)</>
+            ATR(5m): <b style={{ color: C.text }}>{cs.atr5 ?? "—"}</b>
+            {cs.riskPoints != null && (
+              <> ({cs.riskPoints}pt SL)</>
             )}
           </span>
           <span style={{ color: C.muted }}>
-            5m Stage: <b style={{ color: sig.chartStrategy.triggered ? C.green : C.blue }}>{sig.chartStrategy.stage}</b>
+            5m Stage: <b style={{ color: cs.triggered ? C.green : C.blue }}>{cs.stage}</b>
           </span>
-          {sig.chartStrategy.blocker && !sig.chartStrategy.triggered && (
+          {cs.blocker && !cs.triggered && (
             <span style={{ color: C.yellow, fontWeight: 600 }}>
-              Waiting: {sig.chartStrategy.blocker}
+              Waiting: {cs.blocker}
             </span>
           )}
-          {sig.chartStrategy.stopSpot != null && sig.chartStrategy.target1Spot != null && (
+          {cs.stopSpot != null && cs.target1Spot != null && (
             <span style={{ color: C.green }}>
-              SL: <b>{sig.chartStrategy.stopSpot}</b> · T1: <b>{sig.chartStrategy.target1Spot}</b> · T2: <b>{sig.chartStrategy.target2Spot ?? "—"}</b> · R:R <b>1:{sig.chartStrategy.target1R}</b>
+              SL: <b>{cs.stopSpot}</b> · T1: <b>{cs.target1Spot}</b> · T2: <b>{cs.target2Spot ?? "—"}</b> · R:R <b>1:{cs.target1R}</b>
             </span>
           )}
           <span
-            title={sig.chartStrategy.checklist.map((c) => `${c.passed ? "✓" : "✕"} ${c.label}`).join("\n")}
+            title={cs.checklist.map((c) => `${c.passed ? "✓" : "✕"} ${c.label}`).join("\n")}
             style={{ color: C.muted, marginLeft: "auto", cursor: "help" }}
           >
-            Checklist: <b style={{ color: sig.chartStrategy.checklist.every((c) => c.passed) ? C.green : C.text }}>
-              {sig.chartStrategy.checklist.filter((c) => c.passed).length}/{sig.chartStrategy.checklist.length}
+            Checklist: <b style={{ color: cs.checklist.every((c) => c.passed) ? C.green : C.text }}>
+              {cs.checklist.filter((c) => c.passed).length}/{cs.checklist.length}
             </b>
           </span>
         </div>
-      )}
-      {sig.emaStrategy && (
+        );
+      })()}
+      {(sig.bothSignals?.scalp?.emaStrategy || sig.emaStrategy) && (() => {
+        const es = sig.bothSignals?.scalp?.emaStrategy ?? sig.emaStrategy;
+        const plan = sig.bothSignals?.scalp?.tradePlan ?? sig.tradePlan;
+        return (
         <div style={{
           width: "100%", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center",
           fontSize: 10, padding: "6px 8px", borderRadius: 6,
@@ -111,53 +137,54 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
         }}>
           <span style={{
             fontWeight: 700,
-            color: sig.emaStrategy.trend15m.trend === "BULLISH" ? C.green
-              : sig.emaStrategy.trend15m.trend === "BEARISH" ? C.red
+            color: es.trend15m.trend === "BULLISH" ? C.green
+              : es.trend15m.trend === "BEARISH" ? C.red
               : C.yellow,
           }}>
-            {sig.emaStrategy.trendIntervalMinutes ?? 15}m{sig.emaStrategy.mode === "scalp" ? " Scalp" : ""}: {sig.emaStrategy.trend15m.trend}
+            {es.trendIntervalMinutes ?? 15}m{es.mode === "scalp" ? " Scalp" : ""}: {es.trend15m.trend}
           </span>
           <span style={{ color: C.muted }}>
-            EMA9: <b style={{ color: C.text }}>{sig.emaStrategy.trend15m.ema9 ?? "—"}</b>
+            EMA9: <b style={{ color: C.text }}>{es.trend15m.ema9 ?? "—"}</b>
             {" · "}
-            EMA15: <b style={{ color: C.text }}>{sig.emaStrategy.trend15m.ema15 ?? "—"}</b>
+            EMA15: <b style={{ color: C.text }}>{es.trend15m.ema15 ?? "—"}</b>
           </span>
           <span style={{ color: C.muted }}>
-            ADX: <b style={{ color: sig.emaStrategy.adxOk ? C.green : C.yellow }}>{sig.emaStrategy.adx ?? "—"}</b>
+            ADX: <b style={{ color: es.adxOk ? C.green : C.yellow }}>{es.adx ?? "—"}</b>
           </span>
           <span style={{ color: C.muted }}>
-            VWAP: <b style={{ color: sig.emaStrategy.vwapOk ? C.green : C.yellow }}>{sig.emaStrategy.vwap ?? "—"}</b>
+            VWAP: <b style={{ color: es.vwapOk ? C.green : C.yellow }}>{es.vwap ?? "—"}</b>
           </span>
           <span style={{ color: C.muted }}>
-            1m Stage: <b style={{ color: sig.emaStrategy.entry1m.triggered ? C.green : C.blue }}>{sig.emaStrategy.entry1m.stage}</b>
+            1m Stage: <b style={{ color: es.entry1m.triggered ? C.green : C.blue }}>{es.entry1m.stage}</b>
           </span>
           <span style={{ color: C.muted }}>
-            1m EMA9/15: <b style={{ color: C.text }}>{sig.emaStrategy.entry1m.ema9 ?? "—"}/{sig.emaStrategy.entry1m.ema15 ?? "—"}</b>
+            1m EMA9/15: <b style={{ color: C.text }}>{es.entry1m.ema9 ?? "—"}/{es.entry1m.ema15 ?? "—"}</b>
           </span>
-          {sig.tradePlan ? (
+          {plan && !sig.bothSignals ? (
             <span style={{ color: C.green }}>
-              SL: <b>{sig.tradePlan.invalidationSpot}</b> · T1: <b>{sig.tradePlan.targetSpot}</b> · R:R <b>1:{sig.tradePlan.riskRewardRatio}</b>
-              {" · "}Δ <b>{sig.tradePlan.delta}</b>
-              {" · "}Fees <b>₹{sig.tradePlan.roundTripCost}</b>
-              {sig.tradePlan.maxHoldTheta != null && (
-                <> · 40m θ <b style={{ color: C.yellow }}>-₹{sig.tradePlan.maxHoldTheta}</b></>
+              SL: <b>{plan.invalidationSpot}</b> · T1: <b>{plan.targetSpot}</b> · R:R <b>1:{plan.riskRewardRatio}</b>
+              {" · "}Δ <b>{plan.delta}</b>
+              {" · "}Fees <b>₹{plan.roundTripCost}</b>
+              {plan.maxHoldTheta != null && (
+                <> · 40m θ <b style={{ color: C.yellow }}>-₹{plan.maxHoldTheta}</b></>
               )}
             </span>
-          ) : sig.emaStrategy.entry1m.pullbackSwing != null && (
+          ) : es.entry1m.pullbackSwing != null && (
             <span style={{ color: C.yellow }}>
-              SL Swing: <b>{sig.emaStrategy.entry1m.pullbackSwing}</b> (min 1:{sig.emaStrategy.minRiskReward ?? MIN_RISK_REWARD} net R:R)
+              SL Swing: <b>{es.entry1m.pullbackSwing}</b> (min 1:{es.minRiskReward ?? MIN_RISK_REWARD} net R:R)
             </span>
           )}
           <span
-            title={sig.emaStrategy.checklist.map((c) => `${c.passed ? "✓" : "✕"} ${c.label}`).join("\n")}
+            title={es.checklist.map((c) => `${c.passed ? "✓" : "✕"} ${c.label}`).join("\n")}
             style={{ color: C.muted, marginLeft: "auto", cursor: "help" }}
           >
-            Checklist: <b style={{ color: sig.emaStrategy.checklist.every((c) => c.passed) ? C.green : C.text }}>
-              {sig.emaStrategy.checklist.filter((c) => c.passed).length}/{sig.emaStrategy.checklist.length}
+            Checklist: <b style={{ color: es.checklist.every((c) => c.passed) ? C.green : C.text }}>
+              {es.checklist.filter((c) => c.passed).length}/{es.checklist.length}
             </b>
           </span>
         </div>
-      )}
+        );
+      })()}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
         {[
           { l: "Current Price",     v: spot?.toFixed(1),            c: C.text   },

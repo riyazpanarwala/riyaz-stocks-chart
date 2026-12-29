@@ -8,6 +8,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { C } from "./constants.js";
 import FO_LIST from "./FOlist.js";
 import { pcrLabel } from "./utils/formatters.js";
+import { selectRecommendedOption } from "./utils/breakoutPlan.js";
+import { strikePitch } from "./utils/parsers.js";
 import { playBreakoutChime } from "./utils/soundAlerts.js";
 import {
   sendBreakoutSignalTelegramAction,
@@ -123,7 +125,7 @@ export default function App({ initialSymbol = null }) {
   const [instrument,     setInstrument]     = useState(() => initialSymbol ?? FO_LIST[0]);
   const [scalpMode,      setScalpMode]      = useState(false);
   const [signalInterval, setSignalInterval] = useState(5);
-  const [signalMode,     setSignalMode]     = useState("chart");
+  const [signalMode,     setSignalMode]     = useState("both");
   const [activeTab,      setActiveTab]      = useState("oi");
   const [selectedExpiry, setSelectedExpiry] = useState(null);
   const [premiumSelection, setPremiumSelection] = useState(null);
@@ -226,7 +228,7 @@ export default function App({ initialSymbol = null }) {
   const {
     rows, prevRows, displayRows, prevDisplayRows,
     expiries, activeExpiry, underlyingValue,
-    atm, pcr, maxPain, sig, chartData,
+    atm, pcr, maxPain, sig, chartSig, scalpSig, chartData,
     straddleInfo, tYears,
     activeRange,
   } = useChainDerived({ rawData, prevRawData, isIndex, isCommodity, selectedExpiry, scalpMode, lotSize: instrument.lot, symbol: instrument.symbol,
@@ -285,28 +287,64 @@ export default function App({ initialSymbol = null }) {
     }
   }, [breakoutSignals, soundEnabled, instrument?.symbol, activeExpiry, underlyingValue]);
 
-  // ── Telegram alert trigger for confirmed BUY CALL / BUY PUT ─
-  const lastTelegramSignalRef = useRef(null);
+  // ── Telegram alert trigger for confirmed BUY CALL / BUY PUT (parallel per strategy) ─
+  const sentTelegramKeysRef = useRef(new Set());
   useEffect(() => {
-    if (!sig || (sig.rawSignal !== "BUY CALL" && sig.rawSignal !== "BUY PUT")) return;
-    if (!sig.contract || !sig.tradePlan) return;
-    const triggerCandleTs = sig.emaStrategy?.entry1m?.triggerCandleTs ?? sig.chartStrategy?.triggerCandleTs ?? null;
-    const key = `${instrument?.symbol}:${activeExpiry}:${sig.contract.side}:${sig.contract.strike}:${triggerCandleTs ?? "na"}`;
-    if (key === lastTelegramSignalRef.current) return;
-    lastTelegramSignalRef.current = key;
+    const candidates = signalMode === "both"
+      ? [
+          { label: "Chart 5m", s: chartSig },
+          { label: "Scalp 5m", s: scalpSig },
+        ]
+      : [
+          { label: signalMode === "scalp" ? "Scalp 5m" : "Chart 5m", s: sig },
+        ];
 
-    sendOptionBuySignalTelegramAction({
-      symbol: instrument?.symbol,
-      expiry: activeExpiry,
-      rawSignal: sig.rawSignal,
-      spot: underlyingValue,
-      contract: sig.contract,
-      tradePlan: sig.tradePlan,
-      trend15m: sig.emaStrategy?.trend15m,
-      triggerCandleTs,
-      reason: sig.reason,
-    }).catch(() => {});
-  }, [sig, instrument?.symbol, activeExpiry, underlyingValue]);
+    const pitch = strikePitch(rows, underlyingValue) || (isIndex ? 50 : 10);
+    for (const { label, s } of candidates) {
+      if (!s || (s.rawSignal !== "BUY CALL" && s.rawSignal !== "BUY PUT")) continue;
+      if (!s.contract || !s.tradePlan) continue;
+      const isBull = s.rawSignal === "BUY CALL";
+      const recommended = selectRecommendedOption({
+        rows,
+        atm,
+        pitch,
+        isBull,
+        isBear: !isBull,
+        lotSize: instrument?.lot ?? 1,
+      });
+      const resolvedContract = recommended?.valid
+        ? {
+            ...s.contract,
+            strike: recommended.strike,
+            side: recommended.side,
+            strikeTag: recommended.strikeTag,
+            bid: recommended.quote?.valid ? recommended.quote.bid : s.contract.bid,
+            ask: recommended.quote?.valid ? recommended.quote.ask : s.contract.ask,
+            spreadPct: recommended.quote?.valid ? recommended.quote.spreadPct : s.contract.spreadPct,
+          }
+        : s.contract;
+      const triggerCandleTs = s.emaStrategy?.entry1m?.triggerCandleTs ?? s.chartStrategy?.triggerCandleTs ?? null;
+      const key = `${label}:${instrument?.symbol}:${activeExpiry}:${resolvedContract.side}:${resolvedContract.strike}:${triggerCandleTs ?? "na"}`;
+      if (sentTelegramKeysRef.current.has(key)) continue;
+      if (sentTelegramKeysRef.current.size >= 200) {
+        sentTelegramKeysRef.current.delete(sentTelegramKeysRef.current.values().next().value);
+      }
+      sentTelegramKeysRef.current.add(key);
+
+      sendOptionBuySignalTelegramAction({
+        strategyLabel: label,
+        symbol: instrument?.symbol,
+        expiry: activeExpiry,
+        rawSignal: s.rawSignal,
+        spot: underlyingValue,
+        contract: resolvedContract,
+        tradePlan: s.tradePlan,
+        trend15m: s.chartStrategy?.trend15m ?? s.emaStrategy?.trend15m,
+        triggerCandleTs,
+        reason: s.reason,
+      }).catch(() => {});
+    }
+  }, [sig, chartSig, scalpSig, signalMode, rows, atm, isIndex, instrument?.symbol, instrument?.lot, activeExpiry, underlyingValue]);
 
   // ── Telegram alert trigger for newly opened mock trades ──
   const seenMockTradeIdsRef = useRef(null);
@@ -418,16 +456,17 @@ export default function App({ initialSymbol = null }) {
               })}
             </div>
 
-            {/* Strategy Mode Toggle: Chart 5m (backtest winner) vs Scalp (5m) */}
+            {/* Strategy Mode Toggle: Both (parallel) vs Chart 5m vs Scalp 5m */}
             <div
-              title="Strategy mode: Chart 5m uses pure chart 15m/5m EMA + VWAP + ADX>=20 + ATR SL (1:2.0R); Scalp 5m uses 5m EMA + ADX>=20 + VWAP + 1m cross-and-return"
+              title="Strategy mode: Both runs Chart 5m and Scalp 5m in parallel and tags Telegram/mock trades by strategy"
               style={{
                 display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
-                border: `1px solid ${signalMode === "chart" ? "#2dd4bf" : C.yellow}`,
+                border: `1px solid ${signalMode === "both" ? C.green : signalMode === "chart" ? "#2dd4bf" : C.yellow}`,
                 borderRadius: 7, padding: 2, background: C.surface,
               }}
             >
               {[
+                { id: "both", label: "Both", activeBg: "#0d2a16", activeColor: C.green },
                 { id: "chart", label: "Chart 5m", activeBg: "#0d2b24", activeColor: "#2dd4bf" },
                 { id: "scalp", label: "Scalp 5m", activeBg: "#2e240b", activeColor: C.yellow },
               ].map((m) => {
