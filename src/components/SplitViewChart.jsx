@@ -6,11 +6,11 @@ import ReactSelect from "./Select/ReactSelect";
 import { getShoonyaCandlesAction } from "../app/actions/shoonyaCandles";
 
 const SPLIT_TIMEFRAMES = [
-  { id: "5m", label: "5m", type: "intraday", interval: "minutes", apiInterval: 5, intraday: true, isMinutes: true, isHours: false },
-  { id: "15m", label: "15m", type: "intraday", interval: "minutes", apiInterval: 15, intraday: true, isMinutes: true, isHours: false },
-  { id: "30m", label: "30m", type: "intraday", interval: "minutes", apiInterval: 30, intraday: true, isMinutes: true, isHours: false },
-  { id: "1h", label: "1h", type: "intraday", interval: "hours", apiInterval: 1, intraday: true, isMinutes: false, isHours: true },
-  { id: "1d", label: "1D", type: "historical", interval: "days", apiInterval: 1, intraday: false, isMinutes: false, isHours: false },
+  { id: "5m", label: "5m", type: "historical", interval: "minutes", apiInterval: 5, lookbackDays: 10, intraday: true, isMinutes: true, isHours: false },
+  { id: "15m", label: "15m", type: "historical", interval: "minutes", apiInterval: 15, lookbackDays: 20, intraday: true, isMinutes: true, isHours: false },
+  { id: "30m", label: "30m", type: "historical", interval: "minutes", apiInterval: 30, lookbackDays: 30, intraday: true, isMinutes: true, isHours: false },
+  { id: "1h", label: "1h", type: "historical", interval: "hours", apiInterval: 1, lookbackDays: 60, intraday: true, isMinutes: false, isHours: true },
+  { id: "1d", label: "1D", type: "historical", interval: "days", apiInterval: 1, lookbackDays: 365, intraday: false, isMinutes: false, isHours: false },
 ];
 
 function formatDateInput(date) {
@@ -95,9 +95,9 @@ export default function SplitViewChart({
   const [candles, setCandles] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [showEma9And20, setShowEma9And20] = useState(true);
-  const [showVwap, setShowVwap] = useState(!isIndex);
-  const [showKeyLevels, setShowKeyLevels] = useState(true);
+  const [showEma9And20, setShowEma9And20] = useState(false);
+  const [showVwap, setShowVwap] = useState(false);
+  const [showKeyLevels, setShowKeyLevels] = useState(false);
 
   const activeOption = customSymbol || symbolObj;
   const activeIsIndex = customSymbol
@@ -136,11 +136,7 @@ export default function SplitViewChart({
       try {
         const now = new Date();
         const from = new Date(now);
-        if (tf.id === "1d") {
-          from.setFullYear(from.getFullYear() - 1);
-        } else {
-          from.setDate(from.getDate() - 10);
-        }
+        from.setDate(from.getDate() - tf.lookbackDays);
 
         const res = await getShoonyaCandlesAction({
           type: tf.type,
@@ -199,7 +195,7 @@ export default function SplitViewChart({
         flexDirection: "column",
         border: "1px solid rgba(255,255,255,0.1)",
         borderRadius: 8,
-        overflow: "hidden",
+        overflow: "visible",
         minWidth: 0,
       }}
     >
@@ -212,6 +208,8 @@ export default function SplitViewChart({
           padding: "6px 8px",
           background: "rgba(255,255,255,0.03)",
           borderBottom: "1px solid rgba(255,255,255,0.08)",
+          position: "relative",
+          zIndex: 20,
         }}
       >
         {selectableOptions.length > 0 ? (
@@ -291,7 +289,28 @@ export default function SplitViewChart({
         )}
       </div>
 
-      <div style={{ flex: 1, minHeight: compact ? 340 : 420, position: "relative" }}>
+      <div
+        className="finance-charts"
+        style={{ flex: 1, minHeight: compact ? 380 : 600, position: "relative" }}
+      >
+        {loading && candles.length > 0 && (
+          <div
+            style={{
+              position: "absolute",
+              top: 8,
+              right: 8,
+              zIndex: 10,
+              fontSize: 10,
+              padding: "2px 8px",
+              borderRadius: 4,
+              background: "rgba(12,14,20,0.85)",
+              border: "1px solid rgba(56,189,248,0.4)",
+              color: "#38bdf8",
+            }}
+          >
+            Loading {tf.label}…
+          </div>
+        )}
         {loading && candles.length === 0 ? (
           <div style={{ padding: 24, textAlign: "center", opacity: 0.7, fontSize: 13 }}>
             Loading {activeName} {tf.label}…
@@ -302,19 +321,34 @@ export default function SplitViewChart({
           </div>
         ) : candles.length > 0 ? (
           <FinanceChart
+            key={`${activeKey}-${tfId}`}
             isDisplayHrAndTime={tf.intraday}
             isHistoricalMinutes={tf.isMinutes}
             isHistoricalHours={tf.isHours}
             isIntraday={tf.intraday}
             initialData={candles}
+            trendLineEnable={false}
+            disableAllTools={() => {}}
+            measurementEnable={false}
+            textEnable={false}
             indicatorName="rsi"
             showEma9And20={showEma9And20}
             showEma50And200={!tf.intraday}
             showVwap={showVwap && vwapAllowed}
             showKeyLevels={showKeyLevels}
+            positionName=""
+            shapeName=""
+            isAngleEnabled={false}
+            breakoutName=""
+            patternName=""
             showCorporateEvents={false}
+            onSelectCorporateEvent={() => {}}
           />
-        ) : null}
+        ) : (
+          <div style={{ padding: 24, textAlign: "center", opacity: 0.6, fontSize: 13 }}>
+            No {tf.label} data available for {activeName}.
+          </div>
+        )}
       </div>
     </div>
   );
