@@ -42,6 +42,8 @@ const CandleStickChart = () => {
   const [textEnable, setTextEnable] = useState(false);
   const [indicatorName, setIndicatorName] = useState("rsi");
   const [showEma9And20, setShowEma9And20] = useState(false);
+  const [showEma50And200, setShowEma50And200] = useState(false);
+  const [showVwap, setShowVwap] = useState(false);
   const [positionName, setPositionName] = useState("");
   const [shapeName, setShapeName] = useState("");
   const [isAngleEnabled, setAngleEnabled] = useState(false);
@@ -238,7 +240,12 @@ const CandleStickChart = () => {
 
   useEffect(() => {
     if (!vwapAvailable && indicatorName.startsWith("vwap")) setIndicatorName("rsi");
-  }, [vwapAvailable, indicatorName]);
+    if (!vwapAvailable && showVwap) setShowVwap(false);
+  }, [vwapAvailable, indicatorName, showVwap]);
+
+  useEffect(() => {
+    if (!dailyChart && showEma50And200) setShowEma50And200(false);
+  }, [dailyChart, showEma50And200]);
 
   const corporateEventsCount = React.useMemo(() => {
     return (candleData || []).reduce((count, c) => {
@@ -335,6 +342,14 @@ const CandleStickChart = () => {
   const handleIndicatorClick = (id) => {
     if (id === "ema9-20") {
       setShowEma9And20((enabled) => !enabled);
+      return;
+    }
+    if (id === "ema50-200") {
+      setShowEma50And200((enabled) => !enabled);
+      return;
+    }
+    if (id === "vwap") {
+      setShowVwap((enabled) => !enabled);
       return;
     }
     setIndicatorName(id);
@@ -445,6 +460,8 @@ const CandleStickChart = () => {
           indicatorName={indicatorName}
           handleIndicatorClick={handleIndicatorClick}
           showEma9And20={showEma9And20}
+          showEma50And200={showEma50And200}
+          showVwap={showVwap}
           positionName={positionName}
           handlePositionClick={handlePositionClick}
           shapeName={shapeName}
@@ -646,6 +663,8 @@ const CandleStickChart = () => {
                     indicatorName={indicatorName}
                     lateSessionMoves={lateSessionMoves}
                     showEma9And20={showEma9And20}
+                    showEma50And200={showEma50And200 && dailyChart}
+                    showVwap={showVwap && vwapAvailable}
                     positionName={positionName}
                     shapeName={shapeName}
                     isAngleEnabled={isAngleEnabled}

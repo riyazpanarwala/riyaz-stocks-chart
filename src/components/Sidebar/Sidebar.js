@@ -25,6 +25,8 @@ const Sidebar = ({
   handleTextClick,
   indicatorName,
   showEma9And20,
+  showEma50And200,
+  showVwap,
   handleIndicatorClick,
   positionName,
   handlePositionClick,
@@ -75,24 +77,30 @@ const Sidebar = ({
   };
 
   const indicatorArr = [
-    ...(dailyChart ? [{ id: "late-session", name: "3 PM–Close ±2% Dot", isActive: indicatorName === "late-session" }] : []),
-    { id: "sma", name: "SMA(20,50,200)", isActive: indicatorName === "sma" },
-    { id: "ema", name: "EMA", isActive: indicatorName === "ema" },
-    { id: "ema9-20", name: "EMA 9/20 Overlay (toggle)", isActive: showEma9And20 },
-    ...(vwapAvailable ? [
-      { id: "vwap", name: "VWAP", isActive: indicatorName === "vwap" },
-      { id: "vwap-1sd", name: "VWAP ±1σ Bands", isActive: indicatorName === "vwap-1sd" },
-      { id: "vwap-2sd", name: "VWAP ±1σ/±2σ Bands", isActive: indicatorName === "vwap-2sd" },
+    // Independent overlays (can be combined with RSI or other indicators)
+    { id: "ema9-20", name: "EMA 9 / 20", isActive: showEma9And20 },
+    ...(dailyChart ? [
+      { id: "ema50-200", name: "EMA 50 / 200", isActive: showEma50And200 },
     ] : []),
-    { id: "rsi", name: "RSI", isActive: indicatorName === "rsi" },
-    { id: "macd", name: "MACD(12,26,9)", isActive: indicatorName === "macd" },
-    { id: "bolinger", name: "Bolinger Band(20,2)", isActive: indicatorName === "bolinger" },
-    { id: "zerolagmacd", name: "ZERO LAG MACD(12,26,9)", isActive: indicatorName === "zerolagmacd" },
+    ...(vwapAvailable ? [
+      { id: "vwap", name: "VWAP", isActive: showVwap },
+    ] : []),
+    // Primary indicators
+    ...(dailyChart ? [{ id: "late-session", name: "3 PM–Close ±2% Dot", isActive: indicatorName === "late-session" }] : []),
+    { id: "rsi", name: "RSI (14)", isActive: indicatorName === "rsi" },
+    { id: "sma", name: "SMA (20, 50, 200)", isActive: indicatorName === "sma" },
+    { id: "ema", name: dailyChart ? "EMA (12, 26)" : "EMA (5, 8, 13)", isActive: indicatorName === "ema" },
+    ...(vwapAvailable ? [
+      { id: "vwap-2sd", name: "VWAP Bands (±1σ/±2σ)", isActive: indicatorName === "vwap-2sd" },
+    ] : []),
+    { id: "macd", name: "MACD (12, 26, 9)", isActive: indicatorName === "macd" },
+    { id: "bolinger", name: "Bollinger Bands (20, 2)", isActive: indicatorName === "bolinger" },
+    { id: "zerolagmacd", name: "Zero Lag MACD (12, 26, 9)", isActive: indicatorName === "zerolagmacd" },
     { id: "dmi", name: "DMI", isActive: indicatorName === "dmi" },
-    { id: "mfi", name: "MFI(14)", isActive: indicatorName === "mfi" },
-    { id: "cci", name: "CCI(20)", isActive: indicatorName === "cci" },
-    { id: "sto", name: "Stochastic(20,3)", isActive: indicatorName === "sto" },
-    { id: "supertrend", name: "SUPERTREND", isActive: indicatorName === "supertrend" },
+    { id: "mfi", name: "MFI (14)", isActive: indicatorName === "mfi" },
+    { id: "cci", name: "CCI (20)", isActive: indicatorName === "cci" },
+    { id: "sto", name: "Stochastic (20, 3)", isActive: indicatorName === "sto" },
+    { id: "supertrend", name: "Supertrend", isActive: indicatorName === "supertrend" },
     { id: "obv", name: "OBV", isActive: indicatorName === "obv" },
   ];
 

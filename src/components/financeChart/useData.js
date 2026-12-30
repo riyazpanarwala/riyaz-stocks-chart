@@ -22,7 +22,7 @@ import { vwap as calculateVwap } from "../../engine/indicators/vwap.js";
 const emaPeriod1 = 50;
 const emaPeriod2 = 200;
 
-const useData = (initialData, indicatorName, isIntraday, showEma9And20 = false) => {
+const useData = (initialData, indicatorName, isIntraday, showEma9And20 = false, showVwap = false, showEma50And200 = false) => {
   return useMemo(() => {
     let ema12, ema26, rsiCalculator, rsiYAccessor;
     let ema5, ema8, ema13;
@@ -34,6 +34,7 @@ const useData = (initialData, indicatorName, isIntraday, showEma9And20 = false) 
   let bb;
   let vwapBands = [];
   let ema9Overlay, ema20Overlay;
+  let ema50Overlay, ema200Overlay;
 
   if (["vwap", "vwap-1sd", "vwap-2sd"].includes(indicatorName)) {
     const bands = indicatorName === "vwap-2sd" ? [1, 2] : indicatorName === "vwap-1sd" ? [1] : [];
@@ -312,6 +313,30 @@ const useData = (initialData, indicatorName, isIntraday, showEma9And20 = false) 
     calculatedData = ema20Overlay(ema9Overlay(calculatedData));
   }
 
+  if (showEma50And200) {
+    ema50Overlay = ema()
+      .id(93)
+      .stroke("#f59e0b")
+      .options({ windowSize: 50 })
+      .merge((d, value) => { d.ema50Overlay = value; })
+      .accessor((d) => d?.ema50Overlay);
+    ema200Overlay = ema()
+      .id(94)
+      .stroke("#f43f5e")
+      .options({ windowSize: 200 })
+      .merge((d, value) => { d.ema200Overlay = value; })
+      .accessor((d) => d?.ema200Overlay);
+    calculatedData = ema200Overlay(ema50Overlay(calculatedData));
+  }
+
+  if (showVwap && !["vwap", "vwap-1sd", "vwap-2sd"].includes(indicatorName)) {
+    vwapBands = calculateVwap(calculatedData, { bands: [] });
+    calculatedData = calculatedData.map((candle, index) => ({
+      ...candle,
+      vwap: vwapBands[index]?.vwap ?? null,
+    }));
+  }
+
     return {
       calculatedData,
       ema12,
@@ -332,8 +357,10 @@ const useData = (initialData, indicatorName, isIntraday, showEma9And20 = false) 
       vwapBands,
       ema9Overlay,
       ema20Overlay,
+      ema50Overlay,
+      ema200Overlay,
     };
-  }, [initialData, indicatorName, isIntraday, showEma9And20]);
+  }, [initialData, indicatorName, isIntraday, showEma9And20, showVwap, showEma50And200]);
 };
 
 export default useData;

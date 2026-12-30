@@ -103,6 +103,8 @@ const FinanceChart = ({
   ratio,
   indicatorName,
   showEma9And20 = false,
+  showEma50And200 = false,
+  showVwap = false,
   positionName,
   shapeName,
   isAngleEnabled,
@@ -124,8 +126,8 @@ const FinanceChart = ({
   const {
     calculatedData, ema12, ema26, rsiCalculator, rsiYAccessor,
     angles, macdCalculator, sma20, sma50, sma200, bb, ema5, ema8, ema13, ma1, ma2,
-    ema9Overlay, ema20Overlay,
-  } = useData(initialData, indicatorName, isIntraday, showEma9And20);
+    ema9Overlay, ema20Overlay, ema50Overlay, ema200Overlay,
+  } = useData(initialData, indicatorName, isIntraday, showEma9And20, showVwap, showEma50And200);
 
   // Fix: never read window during render — that crashes SSR/static export.
   // Initialise to false and update after the component mounts in the browser.
@@ -172,7 +174,7 @@ const FinanceChart = ({
       high = Math.max(high, d.trend);
       low = Math.min(low, d.trend);
     }
-    if (indicatorName.startsWith("vwap")) {
+    if (indicatorName.startsWith("vwap") || showVwap) {
       const vwapValues = [d.vwap];
       if (indicatorName === "vwap-1sd" || indicatorName === "vwap-2sd") vwapValues.push(d.upper1, d.lower1);
       if (indicatorName === "vwap-2sd") vwapValues.push(d.upper2, d.lower2);
@@ -184,6 +186,13 @@ const FinanceChart = ({
     }
     if (showEma9And20) {
       const emaValues = [d.ema9Overlay, d.ema20Overlay].filter(Number.isFinite);
+      if (emaValues.length) {
+        high = Math.max(high, ...emaValues);
+        low = Math.min(low, ...emaValues);
+      }
+    }
+    if (showEma50And200) {
+      const emaValues = [d.ema50Overlay, d.ema200Overlay].filter(Number.isFinite);
       if (emaValues.length) {
         high = Math.max(high, ...emaValues);
         low = Math.min(low, ...emaValues);
@@ -585,12 +594,27 @@ const FinanceChart = ({
         ) : ""}
 
         {indicatorName === "supertrend" ? <SuperTrendChart /> : ""}
-        {indicatorName.startsWith("vwap") ? <VWAPChart bands={indicatorName === "vwap-2sd" ? 2 : indicatorName === "vwap-1sd" ? 1 : 0} /> : ""}
+        {indicatorName.startsWith("vwap") ? (
+          <VWAPChart bands={indicatorName === "vwap-2sd" ? 2 : indicatorName === "vwap-1sd" ? 1 : 0} />
+        ) : showVwap ? (
+          <VWAPChart
+            bands={0}
+            showCloseLine={false}
+            tooltipOffset={showEma9And20 ? (indicatorName === "ema" && !isIntraday ? 80 : 64) : 48}
+          />
+        ) : ""}
         {showEma9And20 && (
           <EMAChart
             emaArr={[{ id: "ema9", val: ema9Overlay }, { id: "ema20", val: ema20Overlay }]}
             isIntraday={isIntraday}
             tooltipOffset={indicatorName === "ema" && !isIntraday ? 48 : 32}
+          />
+        )}
+        {showEma50And200 && (
+          <EMAChart
+            emaArr={[{ id: "ema50", val: ema50Overlay }, { id: "ema200", val: ema200Overlay }]}
+            isIntraday={isIntraday}
+            tooltipOffset={showEma9And20 ? (indicatorName === "ema" && !isIntraday ? 80 : 64) : (indicatorName === "ema" && !isIntraday ? 48 : 32)}
           />
         )}
         {indicatorName === "bolinger" ? <BolingerChart bb={bb} sma20={sma20} /> : ""}
