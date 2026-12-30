@@ -1,8 +1,12 @@
 import React from "react";
-import { FixedSizeList as List } from "react-window";
+import { List } from "react-window";
 
 const OPTION_HEIGHT = 50;
 const ROWS = 6;
+
+const MenuRow = ({ index, style, items }) => (
+  <div style={style}>{items[index]}</div>
+);
 
 const MenuList = ({ options, children, getValue }) => {
   const [value] = getValue();
@@ -17,19 +21,18 @@ const MenuList = ({ options, children, getValue }) => {
 
   return Array.isArray(children) ? (
     <List
-      height={
-        children.length >= ROWS
-          ? OPTION_HEIGHT * ROWS
-          : children.length * OPTION_HEIGHT
-      }
-      itemCount={children.length}
-      itemSize={OPTION_HEIGHT}
-      initialScrollOffset={initialOffset}
-    >
-      {({ style, index }) => {
-        return <div style={style}>{children[index]}</div>;
+      style={{
+        height:
+          children.length >= ROWS
+            ? OPTION_HEIGHT * ROWS
+            : children.length * OPTION_HEIGHT,
       }}
-    </List>
+      rowCount={children.length}
+      rowHeight={OPTION_HEIGHT}
+      defaultScrollOffset={initialOffset}
+      rowComponent={MenuRow}
+      rowProps={{ items: children }}
+    />
   ) : (
     <div>{children}</div>
   );
