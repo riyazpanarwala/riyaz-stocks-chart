@@ -51,14 +51,19 @@ import OptionPremiumChart from "./ui/OptionPremiumChart.jsx";
 
 function getDteBadge(expiryStr, nowMs) {
   if (!expiryStr || typeof expiryStr !== "string") return null;
-  const m = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(expiryStr.trim());
+  const trimmed = expiryStr.trim();
+  const mNamed = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(trimmed);
+  const mNumeric = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(trimmed);
   const MONTHS = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
   let expiryCloseMs = NaN;
-  if (m && MONTHS[m[2].toUpperCase()] !== undefined) {
+  if (mNamed && MONTHS[mNamed[2].toUpperCase()] !== undefined) {
     // 15:30 IST = 10:00 UTC
-    expiryCloseMs = Date.UTC(Number(m[3]), MONTHS[m[2].toUpperCase()], Number(m[1]), 10, 0, 0);
+    expiryCloseMs = Date.UTC(Number(mNamed[3]), MONTHS[mNamed[2].toUpperCase()], Number(mNamed[1]), 10, 0, 0);
+  } else if (mNumeric) {
+    // NSE option-chain-v3 returns DD-MM-YYYY; parse explicitly as 15:30 IST (10:00 UTC)
+    expiryCloseMs = Date.UTC(Number(mNumeric[3]), Number(mNumeric[2]) - 1, Number(mNumeric[1]), 10, 0, 0);
   } else {
-    const parsed = Date.parse(expiryStr);
+    const parsed = Date.parse(trimmed);
     if (Number.isFinite(parsed)) expiryCloseMs = parsed;
   }
   if (!Number.isFinite(expiryCloseMs)) return null;

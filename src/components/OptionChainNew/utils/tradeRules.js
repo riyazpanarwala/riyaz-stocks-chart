@@ -21,6 +21,12 @@ export function marketTimestamp(value) {
     const month = months.findIndex((m) => m.toLowerCase() === nse[2].toLowerCase()) + 1;
     return month ? Date.parse(`${nse[3]}-${String(month).padStart(2, "0")}-${nse[1]}T${nse[4]}+05:30`) : NaN;
   }
+  const nseNumeric = /^(\d{1,2})-(\d{1,2})-(\d{4})[ ,]+(\d{2}:\d{2}:\d{2})$/.exec(value ?? "");
+  if (nseNumeric) {
+    const dd = String(nseNumeric[1]).padStart(2, "0");
+    const mm = String(nseNumeric[2]).padStart(2, "0");
+    return Date.parse(`${nseNumeric[3]}-${mm}-${dd}T${nseNumeric[4]}+05:30`);
+  }
   // A timestamp without an explicit timezone must not depend on the browser timezone.
   return typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? Date.parse(value) : NaN;
 }
