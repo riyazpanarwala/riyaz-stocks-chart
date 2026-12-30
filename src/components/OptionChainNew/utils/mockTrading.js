@@ -37,7 +37,15 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
+export const SL_STEP1_TRIGGER_RATIO = 0.30;
+export const SL_STEP1_RISK_REMAINING = 0.75; // tighten SL from -1.0R to -0.75R
+export const SL_STEP2_TRIGGER_RATIO = 0.50;
+export const SL_STEP2_RISK_REMAINING = 0.50; // tighten SL from -0.75R to -0.50R
 export const BREAKEVEN_TRIGGER_RATIO = 0.65;
+export const PRE_T1_LOCK_TRIGGER_RATIO = 0.80;
+export const PRE_T1_LOCK_RATIO = 0.30;
+export const T2_FLOOR_LOCK_RATIO = 0.80;
+export const T2_TRAIL_BUFFER_RATIO = 0.20;
 
 export const DEFAULT_AUTO_LIMITS = {
   maxDailyAutoTrades: 10,
@@ -242,8 +250,13 @@ export function createMockTrade({
     triggerTitle,
     beLocked: false,
     beLockedAt: null,
+    slReducedStep: 0,
+    preT1Locked: false,
+    preT1LockedAt: null,
     t1Hit: false,
     t1HitAt: null,
+    t2Hit: false,
+    t2HitAt: null,
     trailingStop: null,
     maxPrice: entryPrice,
     minPrice: entryPrice,
@@ -283,7 +296,17 @@ export function isPlausibleOptionPrice(liveOptionPrice, entryPrice, spot = 0) {
   return true;
 }
 
-export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, now = Date.now(), maxHoldMins = 40 }) {
+export function evaluateMockTradeTick(
+  trade,
+  {
+    spot = 0,
+    liveOptionPrice = 0,
+    now = Date.now(),
+    maxHoldMins = 40,
+    sameDirectionSignal = false,
+    oppositeSignal = false,
+  }
+) {
   if (!trade || trade.status !== "OPEN") return trade;
 
   const isBull = trade.side === "CE";
@@ -299,16 +322,66 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
     }
   }
 
-  // Check early breakeven trigger (65% of the way to T1) to protect against theta/reversals
-  if (hasOpt && !next.t1Hit && !next.beLocked && next.optTgt1 > next.entryPrice) {
-    const beTrigger = round2(next.entryPrice + (next.optTgt1 - next.entryPrice) * BREAKEVEN_TRIGGER_RATIO);
-    if (liveOptionPrice >= beTrigger) {
+  // Check progressive pre-T1 SL tightening:
+  //   30% of T1 -> tighten SL to -0.75R (REDUCED_SL_TRAIL)
+  //   50% of T1 -> tighten SL to -0.50R (REDUCED_SL_TRAIL)
+  //   65% of T1 -> breakeven (BREAKEVEN_TRAIL)
+  //   80% of T1 -> lock +30% of T1 gain (PROFIT_LOCK_TRAIL)
+  if (hasOpt && !next.t1Hit && next.optTgt1 > next.entryPrice) {
+    const t1Gain = next.optTgt1 - next.entryPrice;
+    const riskPts = next.entryPrice > next.optStop ? next.entryPrice - next.optStop : 0;
+
+    if (riskPts > 0) {
+      const step1Trigger = round2(next.entryPrice + t1Gain * SL_STEP1_TRIGGER_RATIO);
+      const step2Trigger = round2(next.entryPrice + t1Gain * SL_STEP2_TRIGGER_RATIO);
+
+      if ((next.slReducedStep ?? 0) < 1 && liveOptionPrice >= step1Trigger) {
+        const reducedSl1 = round2(next.entryPrice - riskPts * SL_STEP1_RISK_REMAINING);
+        if (next.trailingStop == null || reducedSl1 > next.trailingStop) {
+          next = {
+            ...next,
+            slReducedStep: 1,
+            trailingStop: reducedSl1,
+          };
+        }
+      }
+
+      if ((next.slReducedStep ?? 0) < 2 && liveOptionPrice >= step2Trigger) {
+        const reducedSl2 = round2(next.entryPrice - riskPts * SL_STEP2_RISK_REMAINING);
+        if (next.trailingStop == null || reducedSl2 > next.trailingStop) {
+          next = {
+            ...next,
+            slReducedStep: 2,
+            trailingStop: reducedSl2,
+          };
+        }
+      }
+    }
+
+    const beTrigger = round2(next.entryPrice + t1Gain * BREAKEVEN_TRIGGER_RATIO);
+    const preT1Trigger = round2(next.entryPrice + t1Gain * PRE_T1_LOCK_TRIGGER_RATIO);
+
+    if (!next.beLocked && liveOptionPrice >= beTrigger) {
       next = {
         ...next,
         beLocked: true,
         beLockedAt: now,
-        trailingStop: next.entryPrice,
+        trailingStop: next.trailingStop != null ? Math.max(next.trailingStop, next.entryPrice) : next.entryPrice,
       };
+    }
+
+    if (!next.preT1Locked && liveOptionPrice >= preT1Trigger) {
+      const preT1Lock = round2(next.entryPrice + t1Gain * PRE_T1_LOCK_RATIO);
+      if (next.trailingStop == null || preT1Lock > next.trailingStop) {
+        next = {
+          ...next,
+          beLocked: true,
+          beLockedAt: next.beLockedAt ?? now,
+          preT1Locked: true,
+          preT1LockedAt: now,
+          trailingStop: preT1Lock,
+        };
+      }
     }
   }
 
@@ -331,14 +404,57 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
     }
   }
 
+  // 0. If already trailing past T2, ratchet stop upward monotonically (never loosen)
+  if (next.t2Hit && hasOpt) {
+    if (oppositeSignal) {
+      return closeMockTradeManually(next, {
+        spot,
+        liveOptionPrice,
+        reason: "SIGNAL_FLIP_EXIT",
+        now,
+      });
+    }
+    const t2Gain = Math.max(0, next.optTgt2 - next.entryPrice);
+    const t2Floor = round2(next.entryPrice + t2Gain * T2_FLOOR_LOCK_RATIO);
+    const trailBuffer = round2(t2Gain * T2_TRAIL_BUFFER_RATIO);
+    const peakTrail = round2((next.maxPrice ?? liveOptionPrice) - trailBuffer);
+    const ratchetedStop = round2(Math.max(next.trailingStop ?? t2Floor, t2Floor, peakTrail));
+    if (ratchetedStop !== next.trailingStop) {
+      next = { ...next, trailingStop: ratchetedStop };
+    }
+    if (liveOptionPrice <= next.trailingStop) {
+      return closeMockTradeManually(next, {
+        spot,
+        liveOptionPrice,
+        reason: "T2_TRAIL_EXIT",
+        now,
+      });
+    }
+    if (now - next.entryTime >= maxHoldMins * 60000) {
+      return closeMockTradeManually(next, {
+        spot,
+        liveOptionPrice,
+        reason: `TIME_STOP_${maxHoldMins}M`,
+        now,
+      });
+    }
+    return next;
+  }
+
   // 1. Stop loss (or breakeven / profit-lock trailing stop if activated)
   if (!next.t1Hit) {
-    if (next.beLocked && hasOpt && next.trailingStop != null) {
+    if (hasOpt && next.trailingStop != null && (next.beLocked || (next.slReducedStep ?? 0) > 0)) {
       if (liveOptionPrice <= next.trailingStop) {
+        const reason =
+          next.preT1Locked || next.trailingStop > next.entryPrice
+            ? "PROFIT_LOCK_TRAIL"
+            : next.trailingStop < next.entryPrice
+              ? "REDUCED_SL_TRAIL"
+              : "BREAKEVEN_TRAIL";
         return closeMockTradeManually(next, {
           spot,
           liveOptionPrice,
-          reason: "BREAKEVEN_TRAIL",
+          reason,
           now,
         });
       }
@@ -364,11 +480,26 @@ export function evaluateMockTradeTick(trade, { spot = 0, liveOptionPrice = 0, no
     });
   }
 
-  // 2. Target 2 hit
+  // 2. Target 2 hit — if signal still aligns in same direction, enter dynamic T2 trailing mode
   const hitT2 = hasOpt
     ? liveOptionPrice >= next.optTgt2
     : (hasSpot && (isBull ? spot >= next.spotTgt2 : spot <= next.spotTgt2));
   if (hitT2) {
+    if (sameDirectionSignal && hasOpt && next.optTgt2 > next.entryPrice) {
+      const t2Gain = next.optTgt2 - next.entryPrice;
+      const t2Floor = round2(next.entryPrice + t2Gain * T2_FLOOR_LOCK_RATIO);
+      const trailBuffer = round2(t2Gain * T2_TRAIL_BUFFER_RATIO);
+      const peakTrail = round2((next.maxPrice ?? liveOptionPrice) - trailBuffer);
+      const ratchetedStop = round2(Math.max(next.trailingStop ?? t2Floor, t2Floor, peakTrail));
+      return {
+        ...next,
+        t1Hit: true,
+        t1HitAt: next.t1HitAt ?? now,
+        t2Hit: true,
+        t2HitAt: now,
+        trailingStop: ratchetedStop,
+      };
+    }
     return closeMockTradeManually(next, {
       spot,
       liveOptionPrice: hasOpt ? liveOptionPrice : next.optTgt2,

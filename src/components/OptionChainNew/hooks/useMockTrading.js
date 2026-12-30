@@ -258,13 +258,21 @@ export function useMockTrading({
             now,
           });
         }
-        const updated = evaluateMockTradeTick(t, { spot, liveOptionPrice, now });
+        const sameDirectionSignal = Boolean(activeSignalInfo && activeSignalInfo.side === t.side);
+        const oppositeSignal = Boolean(activeSignalInfo && activeSignalInfo.side !== t.side);
+        const updated = evaluateMockTradeTick(t, {
+          spot,
+          liveOptionPrice,
+          now,
+          sameDirectionSignal,
+          oppositeSignal,
+        });
         if (updated !== t) changed = true;
         return updated;
       });
       return changed ? next : prev;
     });
-  }, [rows, spot, instrument?.symbol, instrument?.type, activeExpiry, now]);
+  }, [rows, spot, instrument?.symbol, instrument?.type, activeExpiry, activeSignalInfo, now]);
 
   const placeManualMockTrade = useCallback(() => {
     if (!activeSignalInfo) return false;

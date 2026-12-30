@@ -346,10 +346,17 @@ test("evaluateMockTradeTick locks breakeven at 65% of T1 and exits with BREAKEVE
     now: 1000,
   });
 
-  // Below 65% trigger (56.5 + 11.5 * 0.65 = 63.98): stays unlocked
-  const belowBe = evaluateMockTradeTick(trade, { spot: 25265, liveOptionPrice: 63.0, now: 2000 });
+  // Below 30% trigger (56.5 + 11.5 * 0.30 = 59.95): stays at original SL with no trailingStop
+  const belowStep1 = evaluateMockTradeTick(trade, { spot: 25270, liveOptionPrice: 59.5, now: 1500 });
+  assert.equal(belowStep1.slReducedStep, 0);
+  assert.equal(belowStep1.beLocked, false);
+  assert.equal(belowStep1.trailingStop, null);
+
+  // At 55% of T1 (63.0): risk narrowed to -0.50R (56.5 - 7.5 * 0.50 = 52.75), BE still unlocked
+  const belowBe = evaluateMockTradeTick(belowStep1, { spot: 25265, liveOptionPrice: 63.0, now: 2000 });
+  assert.equal(belowBe.slReducedStep, 2);
   assert.equal(belowBe.beLocked, false);
-  assert.equal(belowBe.trailingStop, null);
+  assert.equal(belowBe.trailingStop, 52.75);
 
   // At MFE ₹65.3 (>= ₹63.98): locks SL to entry ₹56.5
   const beLocked = evaluateMockTradeTick(belowBe, { spot: 25260, liveOptionPrice: 65.3, now: 3000 });
@@ -370,6 +377,177 @@ test("evaluateMockTradeTick locks breakeven at 65% of T1 and exits with BREAKEVE
   assert.equal(t1Hit.status, "OPEN");
   assert.equal(t1Hit.t1Hit, true);
   assert.equal(t1Hit.trailingStop, 63.4); // 56.5 + (68 - 56.5) * 0.6 = 63.4
+});
+
+test("evaluateMockTradeTick locks +30% of T1 gain at 80% progress before T1 (SENSEX 82700 CE replay)", () => {
+  const trade = createMockTrade({
+    signalKey: "SENSEX|31-DEC-2026|CE|82700",
+    symbol: "SENSEX",
+    expiry: "31-DEC-2026",
+    side: "CE",
+    strike: 82700,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 82792,
+      entryOptionPrice: 346.9,
+      spotStop: 82740,
+      spotTgt1: 82860,
+      spotTgt2: 82900,
+      optStop: 291,
+      optTgt1: 393,
+      optTgt2: 415,
+    },
+    now: 1000,
+  });
+
+  // At MFE ₹387.3 (87.6% of T1 gain 46.1): pre-T1 lock activates at 346.9 + 46.1 * 0.3 = 360.73
+  const locked = evaluateMockTradeTick(trade, { spot: 82840, liveOptionPrice: 387.3, now: 2000 });
+  assert.equal(locked.status, "OPEN");
+  assert.equal(locked.beLocked, true);
+  assert.equal(locked.preT1Locked, true);
+  assert.equal(locked.t1Hit, false);
+  assert.equal(locked.trailingStop, 360.73);
+
+  // Pullback to ₹360.5 exits with PROFIT_LOCK_TRAIL instead of falling back to entry for a loss
+  const exited = evaluateMockTradeTick(locked, { spot: 82827, liveOptionPrice: 360.5, now: 3000 });
+  assert.equal(exited.status, "CLOSED");
+  assert.equal(exited.exitReason, "PROFIT_LOCK_TRAIL");
+  assert.equal(exited.pnlPts, 13.6);
+  assert.equal(exited.pnlRs, 272);
+
+  // If it continues to T1 after pre-T1 lock, trailingStop upgrades to +60% of T1 (346.9 + 46.1 * 0.6 = 374.56)
+  const hitT1 = evaluateMockTradeTick(locked, { spot: 82862, liveOptionPrice: 393.5, now: 3000 });
+  assert.equal(hitT1.status, "OPEN");
+  assert.equal(hitT1.t1Hit, true);
+  assert.equal(hitT1.trailingStop, 374.56);
+});
+
+test("evaluateMockTradeTick trails past T2 when sameDirectionSignal is active and exits on ratchet or signal flip", () => {
+  const trade = createMockTrade({
+    signalKey: "SENSEX|31-DEC-2026|PE|82000",
+    symbol: "SENSEX",
+    expiry: "31-DEC-2026",
+    side: "PE",
+    strike: 82000,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 81912,
+      entryOptionPrice: 273.7,
+      spotStop: 81960,
+      spotTgt1: 81875,
+      spotTgt2: 81850,
+      optStop: 230,
+      optTgt1: 311,
+      optTgt2: 329,
+    },
+    now: 1000,
+  });
+
+  // T2 gain = 55.3, 80% floor = 317.94, 20% trail buffer = 11.06
+  const atT2 = evaluateMockTradeTick(trade, {
+    spot: 81850,
+    liveOptionPrice: 329,
+    now: 2000,
+    sameDirectionSignal: true,
+  });
+  assert.equal(atT2.status, "OPEN");
+  assert.equal(atT2.t2Hit, true);
+  assert.equal(atT2.trailingStop, 317.94);
+
+  // Rises to 413.2 -> stop ratchets to 413.2 - 11.06 = 402.14
+  const atPeak = evaluateMockTradeTick(atT2, {
+    spot: 81680,
+    liveOptionPrice: 413.2,
+    now: 3000,
+    sameDirectionSignal: true,
+  });
+  assert.equal(atPeak.status, "OPEN");
+  assert.equal(atPeak.trailingStop, 402.14);
+
+  // Neutral signal does not loosen the ratcheted stop
+  const neutralPullback = evaluateMockTradeTick(atPeak, {
+    spot: 81690,
+    liveOptionPrice: 405,
+    now: 4000,
+    sameDirectionSignal: false,
+  });
+  assert.equal(neutralPullback.status, "OPEN");
+  assert.equal(neutralPullback.trailingStop, 402.14);
+
+  // Pullback to 402 exits with T2_TRAIL_EXIT
+  const trailExit = evaluateMockTradeTick(neutralPullback, {
+    spot: 81695,
+    liveOptionPrice: 402,
+    now: 5000,
+    sameDirectionSignal: false,
+  });
+  assert.equal(trailExit.status, "CLOSED");
+  assert.equal(trailExit.exitReason, "T2_TRAIL_EXIT");
+  assert.equal(trailExit.pnlPts, 128.3);
+  assert.equal(trailExit.pnlRs, 2566);
+
+  // Opposite signal exits immediately at market
+  const flipExit = evaluateMockTradeTick(atPeak, {
+    spot: 81690,
+    liveOptionPrice: 408,
+    now: 4000,
+    oppositeSignal: true,
+  });
+  assert.equal(flipExit.status, "CLOSED");
+  assert.equal(flipExit.exitReason, "SIGNAL_FLIP_EXIT");
+  assert.equal(flipExit.pnlPts, 134.3);
+});
+
+test("evaluateMockTradeTick tightens SL to -0.75R at 30% and -0.50R at 50% of T1 (REDUCED_SL_TRAIL)", () => {
+  const trade = createMockTrade({
+    signalKey: "SENSEX|31-DEC-2026|CE|82700",
+    symbol: "SENSEX",
+    expiry: "31-DEC-2026",
+    side: "CE",
+    strike: 82700,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 82792,
+      entryOptionPrice: 346.9,
+      spotStop: 82740,
+      spotTgt1: 82860,
+      spotTgt2: 82900,
+      optStop: 291,
+      optTgt1: 393,
+      optTgt2: 415,
+    },
+    now: 1000,
+  });
+
+  // T1 gain = 46.1, risk = 55.9
+  // At 30% trigger (346.9 + 46.1 * 0.30 = 360.73): SL moves to 346.9 - 55.9 * 0.75 = 304.98
+  const step1 = evaluateMockTradeTick(trade, { spot: 82815, liveOptionPrice: 361.0, now: 2000 });
+  assert.equal(step1.status, "OPEN");
+  assert.equal(step1.slReducedStep, 1);
+  assert.equal(step1.beLocked, false);
+  assert.equal(step1.trailingStop, 304.98);
+
+  // Pullback to 304.5 exits with REDUCED_SL_TRAIL instead of waiting for full SL at 291
+  const exitStep1 = evaluateMockTradeTick(step1, { spot: 82760, liveOptionPrice: 304.5, now: 3000 });
+  assert.equal(exitStep1.status, "CLOSED");
+  assert.equal(exitStep1.exitReason, "REDUCED_SL_TRAIL");
+  assert.equal(exitStep1.pnlPts, -42.4);
+
+  // At 50% trigger (346.9 + 46.1 * 0.50 = 369.95): SL moves to 346.9 - 55.9 * 0.50 = 318.95
+  const step2 = evaluateMockTradeTick(step1, { spot: 82825, liveOptionPrice: 370.0, now: 3000 });
+  assert.equal(step2.status, "OPEN");
+  assert.equal(step2.slReducedStep, 2);
+  assert.equal(step2.beLocked, false);
+  assert.equal(step2.trailingStop, 318.95);
+
+  // Pullback to 318.5 exits with REDUCED_SL_TRAIL (roughly half the full SL loss)
+  const exitStep2 = evaluateMockTradeTick(step2, { spot: 82770, liveOptionPrice: 318.5, now: 4000 });
+  assert.equal(exitStep2.status, "CLOSED");
+  assert.equal(exitStep2.exitReason, "REDUCED_SL_TRAIL");
+  assert.equal(exitStep2.pnlPts, -28.4);
 });
 
 test("overridePause keeps losses intact while resuming auto-mock after 3 consecutive losses", () => {
