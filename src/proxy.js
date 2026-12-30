@@ -54,6 +54,37 @@ export async function proxy(request) {
     return NextResponse.next();
   }
 
+  // When Shoonya credentials are not configured on the server, short-circuit
+  // read-only status/fallback endpoints so public pages (like /optionchain)
+  // fall back silently without triggering 401 auth errors.
+  if (isShoonyaRoute && !protectAll && request.method === "GET") {
+    const hasShoonyaToken = Boolean(
+      process.env.SHOONYA_UID?.trim() && process.env.SHOONYA_ACCESS_TOKEN?.trim(),
+    );
+    const hasShoonyaOAuth = Boolean(
+      process.env.SHOONYA_CLIENT_ID?.trim() && process.env.SHOONYA_SECRET_CODE?.trim(),
+    );
+
+    if (pathname === "/api/shoonya-chain" && !hasShoonyaToken) {
+      return NextResponse.json(
+        { ok: false, fallback: true, authExpired: false, shoonyaStatus: "missing" },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (pathname === "/api/shoonya-auth" && !hasShoonyaOAuth) {
+      return NextResponse.json(
+        { configured: false, authorizeUrl: null },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (pathname === "/api/shoonya-ws" && !hasShoonyaToken) {
+      return NextResponse.json(
+        { ok: false, configured: false, mode: "server-stream" },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
+
   const expectedUser = (process.env.AUTH_USER || "admin").trim();
   const authPassword = process.env.AUTH_PASSWORD?.trim();
   const screenerPasswords = (process.env.SCREENER_PASSWORDS || "")
@@ -124,7 +155,8 @@ export async function proxy(request) {
     }
   }
 
-  // Authentication failed: Return 401 with WWW-Authenticate challenge
+  // Authentication failed: return JSON 401 for API routes WITHOUT
+  // WWW-Authenticate so browser fetch() calls don't pop up a native Sign-in dialog.
   const isApiRequest = pathname.startsWith("/api/");
   if (isApiRequest) {
     return new NextResponse(
@@ -133,7 +165,7 @@ export async function proxy(request) {
         status: 401,
         headers: {
           "Content-Type": "application/json",
-          "WWW-Authenticate": 'Basic realm="Shoonya API Access"',
+          "Cache-Control": "no-store",
         },
       },
     );
