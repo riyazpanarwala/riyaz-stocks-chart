@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 
-const TooltipSubMenu = ({ styles, tooltipObj, onClick }) => {
+const TooltipSubMenu = ({ styles, tooltipObj, onClick, emptyText = "No items" }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const { name, icon, subMenu } = tooltipObj;
+  const { name, icon, subMenu = [] } = tooltipObj;
+  const activeCount = subMenu.filter((v) => v.isActive).length;
 
   return (
     <div
@@ -14,7 +15,23 @@ const TooltipSubMenu = ({ styles, tooltipObj, onClick }) => {
       <div style={{ display: "flex", alignItems: "center", gap: 10, width: "100%" }}>
         {icon}
         <span>{name}</span>
-        <span style={{ marginLeft: "auto", fontSize: 10, opacity: 0.6 }}>
+        {activeCount > 0 && (
+          <span
+            style={{
+              marginLeft: "auto",
+              fontSize: 10,
+              fontWeight: 600,
+              padding: "1px 6px",
+              borderRadius: 999,
+              background: "rgba(56, 189, 248, 0.18)",
+              color: "#38bdf8",
+              lineHeight: 1.4,
+            }}
+          >
+            {activeCount}
+          </span>
+        )}
+        <span style={{ marginLeft: activeCount > 0 ? 4 : "auto", fontSize: 10, opacity: 0.6 }}>
           {isOpen ? "▲" : "▼"}
         </span>
       </div>
@@ -29,18 +46,29 @@ const TooltipSubMenu = ({ styles, tooltipObj, onClick }) => {
           }}
           onClick={(e) => e.stopPropagation()}
         >
-          {subMenu.map((v) => (
+          {subMenu.length === 0 ? (
             <div
-              className={`${styles.tooltipItem} ${v.isActive ? styles.active : ""}`}
-              onClick={(e) => {
-                setIsOpen(false);
-                onClick(e, v.id ?? v);
+              style={{
+                padding: "8px 10px",
+                fontSize: 12,
+                opacity: 0.55,
               }}
-              key={v.id ?? v.value ?? v.label ?? v.name}
             >
-              {v.name || v.label}
+              {emptyText}
             </div>
-          ))}
+          ) : (
+            subMenu.map((v) => (
+              <div
+                className={`${styles.tooltipItem} ${v.isActive ? styles.active : ""}`}
+                onClick={(e) => {
+                  onClick(e, v.id ?? v);
+                }}
+                key={v.id ?? v.value ?? v.label ?? v.name}
+              >
+                {v.name || v.label}
+              </div>
+            ))
+          )}
         </div>
       )}
     </div>

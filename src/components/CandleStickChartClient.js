@@ -7,6 +7,7 @@ import Sidebar from "./Sidebar/Sidebar.js";
 import HeaderWithDropdowns from "./selectDropdown";
 import Tiles from "./tiles";
 import FinanceChart from "./financeChart";
+import SplitViewChart from "./SplitViewChart";
 import SeoIntro from "./SeoIntro.jsx";
 import {
   intraArr,
@@ -42,6 +43,10 @@ const CandleStickChart = () => {
   const [textEnable, setTextEnable] = useState(false);
   const [indicatorName, setIndicatorName] = useState("rsi");
   const [showEma9And20, setShowEma9And20] = useState(false);
+  const [showEma50And200, setShowEma50And200] = useState(false);
+  const [showVwap, setShowVwap] = useState(false);
+  const [showKeyLevels, setShowKeyLevels] = useState(false);
+  const [layoutMode, setLayoutMode] = useState("single"); // "single" | "split2" | "split4"
   const [positionName, setPositionName] = useState("");
   const [shapeName, setShapeName] = useState("");
   const [isAngleEnabled, setAngleEnabled] = useState(false);
@@ -238,7 +243,12 @@ const CandleStickChart = () => {
 
   useEffect(() => {
     if (!vwapAvailable && indicatorName.startsWith("vwap")) setIndicatorName("rsi");
-  }, [vwapAvailable, indicatorName]);
+    if (!vwapAvailable && showVwap) setShowVwap(false);
+  }, [vwapAvailable, indicatorName, showVwap]);
+
+  useEffect(() => {
+    if (!dailyChart && showEma50And200) setShowEma50And200(false);
+  }, [dailyChart, showEma50And200]);
 
   const corporateEventsCount = React.useMemo(() => {
     return (candleData || []).reduce((count, c) => {
@@ -337,7 +347,35 @@ const CandleStickChart = () => {
       setShowEma9And20((enabled) => !enabled);
       return;
     }
+    if (id === "ema50-200") {
+      setShowEma50And200((enabled) => !enabled);
+      return;
+    }
+    if (id === "vwap") {
+      setShowVwap((enabled) => !enabled);
+      return;
+    }
+    if (id === "key-levels") {
+      setShowKeyLevels((enabled) => !enabled);
+      return;
+    }
     setIndicatorName(id);
+  };
+
+  const applyPreset = (preset) => {
+    if (preset === "intraday") {
+      setShowEma9And20(true);
+      setShowEma50And200(false);
+      setShowKeyLevels(true);
+      setShowVwap(vwapAvailable);
+      setIndicatorName("rsi");
+    } else if (preset === "swing") {
+      setShowEma9And20(true);
+      setShowEma50And200(dailyChart);
+      setShowKeyLevels(false);
+      setShowVwap(false);
+      setIndicatorName("rsi");
+    }
   };
 
   const addToWatchList = () => {
@@ -445,6 +483,9 @@ const CandleStickChart = () => {
           indicatorName={indicatorName}
           handleIndicatorClick={handleIndicatorClick}
           showEma9And20={showEma9And20}
+          showEma50And200={showEma50And200}
+          showVwap={showVwap}
+          showKeyLevels={showKeyLevels}
           positionName={positionName}
           handlePositionClick={handlePositionClick}
           shapeName={shapeName}
@@ -516,6 +557,29 @@ const CandleStickChart = () => {
                 >
                   Technical Analysis
                 </ActionButton>
+                {upstoxKey && (
+                  <div style={{ display: "inline-flex", gap: 4, alignItems: "center" }} role="group" aria-label="Chart layout mode">
+                    {[
+                      { id: "single", label: "1" },
+                      { id: "split2", label: "⊞ 2" },
+                      { id: "split4", label: "⊞ 4" },
+                    ].map((opt) => (
+                      <ActionButton
+                        key={opt.id}
+                        onClick={() => setLayoutMode(opt.id)}
+                        aria-label={`Switch to ${opt.id} chart layout`}
+                        title={opt.id === "single" ? "Single chart" : opt.id === "split2" ? "2-chart split view" : "4-chart 2x2 grid"}
+                        style={
+                          layoutMode === opt.id
+                            ? { borderColor: "#38bdf8", color: "#38bdf8", background: "rgba(56,189,248,0.12)", paddingInline: 9 }
+                            : { paddingInline: 9 }
+                        }
+                      >
+                        {opt.label}
+                      </ActionButton>
+                    ))}
+                  </div>
+                )}
                 {isFO && companyObj?.symbol && (
                   <Link
                     href={`/optionchain?symbol=${encodeURIComponent(companyObj.symbol)}`}
@@ -616,18 +680,52 @@ const CandleStickChart = () => {
               </div>
             </div>
 
-            {intradayObj.value === "historical" && (
-              <div className="tiles-container" role="navigation" aria-label="Time period selector">
-                <Tiles
-                  periods={periodArr}
-                  selectedPeriod={period}
-                  setSelectedPeriod={handlePeriodChange}
-                />
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              {intradayObj.value === "historical" && (
+                <div className="tiles-container" role="navigation" aria-label="Time period selector">
+                  <Tiles
+                    periods={periodArr}
+                    selectedPeriod={period}
+                    setSelectedPeriod={handlePeriodChange}
+                  />
+                </div>
+              )}
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: "auto" }} role="group" aria-label="Overlay presets">
+                <span style={{ fontSize: 10, opacity: 0.55, marginRight: 2 }}>Preset:</span>
+                <ActionButton
+                  onClick={() => applyPreset("intraday")}
+                  title="EMA 9/20 + Key Levels + VWAP (on intraday) + RSI"
+                  style={{ fontSize: 11, padding: "3px 8px" }}
+                >
+                  Intraday
+                </ActionButton>
+                <ActionButton
+                  onClick={() => applyPreset("swing")}
+                  title="EMA 9/20 + EMA 50/200 (on daily) + RSI"
+                  style={{ fontSize: 11, padding: "3px 8px" }}
+                >
+                  Swing
+                </ActionButton>
               </div>
-            )}
+            </div>
 
             {candleData.length ? (
               <FullScreen handle={handle}>
+                <div
+                  style={
+                    layoutMode !== "single" && upstoxKey
+                      ? {
+                          display: "grid",
+                          gridTemplateColumns:
+                            layoutMode === "split4"
+                              ? "repeat(2, minmax(0, 1fr))"
+                              : "repeat(auto-fit, minmax(460px, 1fr))",
+                          gap: 12,
+                          alignItems: "stretch",
+                        }
+                      : undefined
+                  }
+                >
                 <div
                   className="finance-charts"
                   role="img"
@@ -646,6 +744,9 @@ const CandleStickChart = () => {
                     indicatorName={indicatorName}
                     lateSessionMoves={lateSessionMoves}
                     showEma9And20={showEma9And20}
+                    showEma50And200={showEma50And200 && dailyChart}
+                    showVwap={showVwap && vwapAvailable}
+                    showKeyLevels={showKeyLevels}
                     positionName={positionName}
                     shapeName={shapeName}
                     isAngleEnabled={isAngleEnabled}
@@ -657,6 +758,43 @@ const CandleStickChart = () => {
                       setEventsModalOpen(true);
                     }}
                   />
+                </div>
+                {layoutMode !== "single" && upstoxKey && (
+                  <SplitViewChart
+                    instrumentKey={upstoxKey}
+                    symbolObj={companyObj}
+                    symbolName={companyObj?.symbol || getCompanyName()}
+                    companyArr={companyArr}
+                    isIndex={Boolean(companyObj?.nseIndex || companyObj?.bseIndex)}
+                    defaultTimeframe={dailyChart ? "15m" : "1d"}
+                    compact={layoutMode === "split4"}
+                    onClose={() => setLayoutMode("single")}
+                  />
+                )}
+                {layoutMode === "split4" && upstoxKey && (
+                  <>
+                    <SplitViewChart
+                      instrumentKey={upstoxKey}
+                      symbolObj={companyObj}
+                      symbolName={companyObj?.symbol || getCompanyName()}
+                      companyArr={companyArr}
+                      isIndex={Boolean(companyObj?.nseIndex || companyObj?.bseIndex)}
+                      defaultTimeframe="5m"
+                      compact
+                      onClose={() => setLayoutMode("split2")}
+                    />
+                    <SplitViewChart
+                      instrumentKey={upstoxKey}
+                      symbolObj={companyObj}
+                      symbolName={companyObj?.symbol || getCompanyName()}
+                      companyArr={companyArr}
+                      isIndex={Boolean(companyObj?.nseIndex || companyObj?.bseIndex)}
+                      defaultTimeframe="1h"
+                      compact
+                      onClose={() => setLayoutMode("split2")}
+                    />
+                  </>
+                )}
                 </div>
                 {dailyChart && indicatorName === "late-session" && lateSessionError && (
                   <p role="status">{lateSessionError}</p>

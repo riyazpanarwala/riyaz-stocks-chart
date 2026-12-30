@@ -5,6 +5,8 @@ import {
   MdTrendingFlat,
   MdOutlineRotate90DegreesCw,
   MdPattern,
+  MdShowChart,
+  MdLayers,
 } from "react-icons/md";
 import { LiaRulerHorizontalSolid } from "react-icons/lia";
 import { GrIndicator } from "react-icons/gr";
@@ -25,6 +27,9 @@ const Sidebar = ({
   handleTextClick,
   indicatorName,
   showEma9And20,
+  showEma50And200,
+  showVwap,
+  showKeyLevels,
   handleIndicatorClick,
   positionName,
   handlePositionClick,
@@ -74,25 +79,33 @@ const Sidebar = ({
     }
   };
 
+  const overlayArr = [
+    { id: "ema9-20", name: "EMA 9 / 20", isActive: showEma9And20 },
+    ...(dailyChart ? [
+      { id: "ema50-200", name: "EMA 50 / 200", isActive: showEma50And200 },
+    ] : []),
+    ...(vwapAvailable ? [
+      { id: "vwap", name: "VWAP", isActive: showVwap },
+    ] : []),
+    { id: "key-levels", name: "Key Levels (PDH/PDL/P)", isActive: showKeyLevels },
+  ];
+
   const indicatorArr = [
     ...(dailyChart ? [{ id: "late-session", name: "3 PM–Close ±2% Dot", isActive: indicatorName === "late-session" }] : []),
-    { id: "sma", name: "SMA(20,50,200)", isActive: indicatorName === "sma" },
-    { id: "ema", name: "EMA", isActive: indicatorName === "ema" },
-    { id: "ema9-20", name: "EMA 9/20 Overlay (toggle)", isActive: showEma9And20 },
+    { id: "rsi", name: "RSI (14)", isActive: indicatorName === "rsi" },
+    { id: "sma", name: "SMA (20, 50, 200)", isActive: indicatorName === "sma" },
+    { id: "ema", name: dailyChart ? "EMA (12, 26)" : "EMA (5, 8, 13)", isActive: indicatorName === "ema" },
     ...(vwapAvailable ? [
-      { id: "vwap", name: "VWAP", isActive: indicatorName === "vwap" },
-      { id: "vwap-1sd", name: "VWAP ±1σ Bands", isActive: indicatorName === "vwap-1sd" },
-      { id: "vwap-2sd", name: "VWAP ±1σ/±2σ Bands", isActive: indicatorName === "vwap-2sd" },
+      { id: "vwap-2sd", name: "VWAP Bands (±1σ/±2σ)", isActive: indicatorName === "vwap-2sd" },
     ] : []),
-    { id: "rsi", name: "RSI", isActive: indicatorName === "rsi" },
-    { id: "macd", name: "MACD(12,26,9)", isActive: indicatorName === "macd" },
-    { id: "bolinger", name: "Bolinger Band(20,2)", isActive: indicatorName === "bolinger" },
-    { id: "zerolagmacd", name: "ZERO LAG MACD(12,26,9)", isActive: indicatorName === "zerolagmacd" },
+    { id: "macd", name: "MACD (12, 26, 9)", isActive: indicatorName === "macd" },
+    { id: "bolinger", name: "Bollinger Bands (20, 2)", isActive: indicatorName === "bolinger" },
+    { id: "zerolagmacd", name: "Zero Lag MACD (12, 26, 9)", isActive: indicatorName === "zerolagmacd" },
     { id: "dmi", name: "DMI", isActive: indicatorName === "dmi" },
-    { id: "mfi", name: "MFI(14)", isActive: indicatorName === "mfi" },
-    { id: "cci", name: "CCI(20)", isActive: indicatorName === "cci" },
-    { id: "sto", name: "Stochastic(20,3)", isActive: indicatorName === "sto" },
-    { id: "supertrend", name: "SUPERTREND", isActive: indicatorName === "supertrend" },
+    { id: "mfi", name: "MFI (14)", isActive: indicatorName === "mfi" },
+    { id: "cci", name: "CCI (20)", isActive: indicatorName === "cci" },
+    { id: "sto", name: "Stochastic (20, 3)", isActive: indicatorName === "sto" },
+    { id: "supertrend", name: "Supertrend", isActive: indicatorName === "supertrend" },
     { id: "obv", name: "OBV", isActive: indicatorName === "obv" },
   ];
 
@@ -108,7 +121,6 @@ const Sidebar = ({
 
   const breakoutsArr = [
     { id: "CE", name: "Chandelier Exit", isActive: breakoutName === "CE" },
-    { id: "buysell", name: "Buy and Sell(20) (Not ready)", isActive: breakoutName === "buysell" },
     { id: "volume", name: "Volume (MA20)", isActive: breakoutName === "volume" },
     { id: "support", name: "Support & Resistance (MA20)", isActive: breakoutName === "support" },
   ];
@@ -155,14 +167,15 @@ const Sidebar = ({
         <TooltipSubMenu
           styles={styles}
           tooltipObj={{ name: "Watchlist", icon: <CiViewList className={styles.icon} />, subMenu: formattedWatchlist }}
+          emptyText="No saved symbols"
           onClick={(e, id) => { closeSidebar(); handleWatchListClick(id); }}
         />
+        <h2 className={styles.sectionHeading}>Drawing</h2>
         <TooltipSubMenu
           styles={styles}
           tooltipObj={{ name: "Positions", icon: <FcPositiveDynamic className={styles.icon} />, subMenu: positionArr }}
           onClick={(e, id) => { closeSidebar(); handlePositionClick(id); }}
         />
-        <h2 className={styles.sectionHeading}>Drawing</h2>
         <button type="button"
           className={`${styles.button} ${trendLineEnable ? styles.active : ""}`}
           onClick={() => { closeSidebar(); handleTrendLineClick(); }}
@@ -187,8 +200,6 @@ const Sidebar = ({
           <span>Measurement</span>
         </button>
 
-
-
         <TooltipSubMenu
           styles={styles}
           tooltipObj={{ name: "Shapes", icon: <FaShapes className={styles.icon} />, subMenu: shapeArr }}
@@ -197,13 +208,19 @@ const Sidebar = ({
         <h2 className={styles.sectionHeading}>Analysis</h2>
         <TooltipSubMenu
           styles={styles}
+          tooltipObj={{ name: "Overlays", icon: <MdLayers className={styles.icon} />, subMenu: overlayArr }}
+          onClick={(e, id) => { closeSidebar(); handleIndicatorClick(id); }}
+        />
+
+        <TooltipSubMenu
+          styles={styles}
           tooltipObj={{ name: "Indicators", icon: <GrIndicator className={styles.icon} />, subMenu: indicatorArr }}
           onClick={(e, id) => { closeSidebar(); handleIndicatorClick(id); }}
         />
 
         <TooltipSubMenu
           styles={styles}
-          tooltipObj={{ name: "MA Crossover", icon: <MdPattern className={styles.icon} />, subMenu: crossOverArr }}
+          tooltipObj={{ name: "MA Crossover", icon: <MdShowChart className={styles.icon} />, subMenu: crossOverArr }}
           onClick={(e, id) => { closeSidebar(); handleIndicatorClick(id); }}
         />
 
@@ -216,10 +233,6 @@ const Sidebar = ({
             <span>EMA Angle</span>
           </button>
         )}
-
-
-
-
 
         <TooltipSubMenu
           styles={styles}
