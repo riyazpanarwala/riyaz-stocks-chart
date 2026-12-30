@@ -67,9 +67,19 @@ export async function GET() {
 export async function POST(request) {
   if (process.env.VERCEL) {
     return NextResponse.json(
-      { started: false, reason: "BTST child-process scan is supported on local/self-hosted Node only." },
+      { started: false, skipped: true, reason: "BTST child-process scan is supported on local/self-hosted Node only." },
       { status: 503 },
     );
+  }
+
+  const uid = process.env.SHOONYA_UID?.trim();
+  const accessToken = process.env.SHOONYA_ACCESS_TOKEN?.trim();
+  if (!uid || !accessToken) {
+    return NextResponse.json({
+      started: false,
+      skipped: true,
+      reason: "Shoonya credentials not configured.",
+    });
   }
 
   const { searchParams } = new URL(request.url);
