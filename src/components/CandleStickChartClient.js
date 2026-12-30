@@ -70,6 +70,8 @@ const CandleStickChart = () => {
     companyArr,
     newIndexArr,
     candleData,
+    dataSource,
+    wsStatus,
     period,
     isFO,
   } = useCommonHeader();
@@ -429,6 +431,8 @@ const CandleStickChart = () => {
           intradayObj.value === "intraday" ? intervalArr : intervalArr1
         }
         indexArr={newIndexArr}
+        dataSource={dataSource}
+        wsStatus={wsStatus}
       />
       <div className="app-layout">
         <Sidebar

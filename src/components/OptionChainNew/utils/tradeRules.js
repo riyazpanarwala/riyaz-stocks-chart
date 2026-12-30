@@ -1,4 +1,17 @@
 // Shared contract, confirmation and position rules. No broker orders are sent.
+const IST_DAY_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+const IST_TIME_FMT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Kolkata",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
 export function marketTimestamp(value) {
   if (typeof value === "number") return value;
   if (value instanceof Date) return value.getTime();
@@ -7,6 +20,12 @@ export function marketTimestamp(value) {
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const month = months.findIndex((m) => m.toLowerCase() === nse[2].toLowerCase()) + 1;
     return month ? Date.parse(`${nse[3]}-${String(month).padStart(2, "0")}-${nse[1]}T${nse[4]}+05:30`) : NaN;
+  }
+  const nseNumeric = /^(\d{1,2})-(\d{1,2})-(\d{4})[ ,]+(\d{2}:\d{2}:\d{2})$/.exec(value ?? "");
+  if (nseNumeric) {
+    const dd = String(nseNumeric[1]).padStart(2, "0");
+    const mm = String(nseNumeric[2]).padStart(2, "0");
+    return Date.parse(`${nseNumeric[3]}-${mm}-${dd}T${nseNumeric[4]}+05:30`);
   }
   // A timestamp without an explicit timezone must not depend on the browser timezone.
   return typeof value === "string" && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? Date.parse(value) : NaN;
@@ -17,13 +36,14 @@ export function isFresh(value, now = Date.now(), maxAge = 120_000) {
   return Number.isFinite(ts) && ts <= now + 5000 && now - ts <= maxAge;
 }
 
-export function expiryIsActive(expiry, now = Date.now()) {
-  return marketTimestamp(`${expiry} 15:30:00`) > now;
+export function expiryIsActive(expiry, now = Date.now(), isCommodity = false) {
+  const closeTime = isCommodity ? "23:30:00" : "15:30:00";
+  return marketTimestamp(`${expiry} ${closeTime}`) > now;
 }
 
-export function beforeEntryCutoff(now = Date.now()) {
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
-  return time >= "09:15" && time < "15:20";
+export function beforeEntryCutoff(now = Date.now(), isCommodity = false) {
+  const time = IST_TIME_FMT.format(now);
+  return isCommodity ? (time >= "09:00" && time < "23:20") : (time >= "09:15" && time < "15:20");
 }
 
 export function isolateExpiry(rows = [], selectedExpiry = null) {
@@ -57,17 +77,20 @@ export function liquidQuote(leg, minVolume = 1000) {
   return { bid, ask, spreadPct, valid: valid && spreadPct <= 3 };
 }
 
-export function completedSignalCandles(candles = [], now = Date.now()) {
+export function completedSignalCandles(candles = [], now = Date.now(), intervalMinutes = 5) {
+  const intervalMs = Math.max(1, Number(intervalMinutes) || 5) * 60_000;
+  const maxAgeMs = intervalMs * 3;
   return (candles ?? []).filter((c) => {
     const ts = marketTimestamp(c.date);
-    return Number.isFinite(ts) && ts + 300_000 <= now && now - (ts + 300_000) <= 900_000 &&
+    return Number.isFinite(ts) && ts + intervalMs <= now && now - (ts + intervalMs) <= maxAgeMs &&
       [c.open, c.high, c.low, c.close].every(Number.isFinite);
   }).sort((a, b) => marketTimestamp(a.date) - marketTimestamp(b.date)).slice(-2);
 }
 
-export function confirmedDirection({ candles = [], now = Date.now(), spot }) {
-  const [a, b] = completedSignalCandles(candles, now);
-  if (!a || !b || marketTimestamp(b.date) - marketTimestamp(a.date) !== 300_000) return 0;
+export function confirmedDirection({ candles = [], now = Date.now(), spot, intervalMinutes = 5 }) {
+  const intervalMs = Math.max(1, Number(intervalMinutes) || 5) * 60_000;
+  const [a, b] = completedSignalCandles(candles, now, intervalMinutes);
+  if (!a || !b || marketTimestamp(b.date) - marketTimestamp(a.date) !== intervalMs) return 0;
   if (b.close > a.close && b.close > b.open && spot >= b.close) return 1;
   if (b.close < a.close && b.close < b.open && spot <= b.close) return -1;
   return 0;
@@ -92,15 +115,15 @@ export function buildPositionPlan({ side, entryPrice, spot, invalidationSpot, ta
     eligible: riskRewardRatio >= 1.5, delta, roundTripCost };
 }
 
-export function evaluatePosition(position, { bid, spot, timestamp, now = Date.now(), marketOpen = true, rawSignal, confirmed = false }) {
+export function evaluatePosition(position, { bid, spot, timestamp, now = Date.now(), marketOpen = true, rawSignal, confirmed = false, isCommodity = false }) {
   if (!position) return { action: "NO POSITION", reason: "Record an actual fill to monitor exits." };
-  const dayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
-  if (position.openedAt && dayFormat.format(position.openedAt) !== dayFormat.format(now)) return { action: "EXIT", reason: "Recorded intraday position remains open from an earlier session." };
+  if (position.openedAt && IST_DAY_FMT.format(position.openedAt) !== IST_DAY_FMT.format(now)) return { action: "EXIT", reason: "Recorded intraday position remains open from an earlier session." };
   if (position.openedAt && Number.isFinite(position.openedAt) && now - position.openedAt >= 40 * 60_000) {
     return { action: "EXIT", reason: "Intraday 40-minute holding limit reached; exit the position." };
   }
-  const time = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
-  if (time >= "15:20" || !marketOpen) return { action: "EXIT", reason: "Intraday time exit; close the recorded position." };
+  const time = IST_TIME_FMT.format(now);
+  const exitCutoff = isCommodity ? "23:20" : "15:20";
+  if (time >= exitCutoff || !marketOpen) return { action: "EXIT", reason: "Intraday time exit; close the recorded position." };
   if (!isFresh(timestamp, now) || !Number.isFinite(bid) || bid <= 0 || !Number.isFinite(spot) || spot <= 0) return { action: "CHECK QUOTE", reason: "Fresh bid and spot required to evaluate exits." };
   if (bid <= position.stopLoss || (position.side === "CE" ? spot <= position.invalidationSpot : spot >= position.invalidationSpot)) return { action: "EXIT", reason: "Stop loss or underlying invalidation reached." };
   if (bid >= position.target2) return { action: "EXIT", reason: "Final premium target reached." };
@@ -114,7 +137,7 @@ export function revalidateNextDaySetup(setup, { rows, spot, timestamp, candles, 
   const contract = setup?.recommendedOption;
   const levels = setup?.tradeLevels;
   if (!contract || !levels) return wait("No conditional setup to revalidate.");
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  const day = IST_DAY_FMT.format(now);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(setup.date ?? "") || setup.date >= day) return wait("This setup is for a later session.");
   if (Date.parse(day) - Date.parse(setup.date) > 4 * 86400000) return wait("The stored setup is too old; obtain a new setup.");
   if (!beforeEntryCutoff(now) || !expiryIsActive(expiry, now)) return wait("Entry cutoff or contract expiry has been reached.");

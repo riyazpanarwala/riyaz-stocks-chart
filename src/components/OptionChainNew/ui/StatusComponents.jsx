@@ -6,7 +6,7 @@
 import React, { useState, useEffect } from "react";
 import { C, REFRESH_MS } from "../constants.js";
 import { pcrLabel } from "../utils/formatters.js";
-import { sigMeta } from "../utils/signalEngine.js";
+import { MIN_RISK_REWARD, sigMeta } from "../utils/signalEngine.js";
 import { marketTimestamp } from "../utils/tradeRules.js";
 import { ShimmerBar } from "./Primitives.jsx";
 
@@ -48,7 +48,143 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
         </div>
       </div>
 
-      <div style={{ width: "100%", fontSize: 11, color: C.muted }}>{sig.reason}</div>
+      <div style={{ width: "100%", fontSize: 11, color: C.muted, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        {sig.bothSignals?.confluence && (
+          <span style={{
+            fontSize: 10, fontWeight: 700, padding: "1px 7px", borderRadius: 4,
+            background: "#0d2a16", color: C.green, border: `1px solid ${C.green}55`,
+          }}>
+            ⚡ CONFLUENCE: BOTH {sig.bothSignals.confluence}
+          </span>
+        )}
+        {sig.strategyLabel && (
+          <span style={{
+            fontSize: 10, fontWeight: 600, padding: "1px 6px", borderRadius: 4,
+            background: sig.strategyLabel === "Chart 5m" ? "rgba(45,212,191,0.14)" : "rgba(210,153,34,0.14)",
+            color: sig.strategyLabel === "Chart 5m" ? "#2dd4bf" : C.yellow,
+            border: `1px solid ${sig.strategyLabel === "Chart 5m" ? "rgba(45,212,191,0.4)" : "rgba(210,153,34,0.4)"}`,
+          }}>
+            {sig.strategyLabel}
+          </span>
+        )}
+        <span>{sig.reason}</span>
+      </div>
+      {(sig.bothSignals?.chart?.chartStrategy || sig.chartStrategy) && (() => {
+        const cs = sig.bothSignals?.chart?.chartStrategy ?? sig.chartStrategy;
+        return (
+        <div style={{
+          width: "100%", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center",
+          fontSize: 10, padding: "6px 8px", borderRadius: 6,
+          background: "rgba(45,212,191,0.08)", border: "1px solid rgba(45,212,191,0.35)",
+        }}>
+          <span style={{
+            fontWeight: 700,
+            color: cs.trend15m.trend === "BULLISH" ? C.green
+              : cs.trend15m.trend === "BEARISH" ? C.red
+              : "#2dd4bf",
+          }}>
+            Chart 15m/5m: {cs.trend15m.trend}
+          </span>
+          <span style={{ color: C.muted }}>
+            15m EMA9/15: <b style={{ color: C.text }}>{cs.trend15m.ema9 ?? "—"}/{cs.trend15m.ema15 ?? "—"}</b>
+          </span>
+          <span style={{ color: C.muted }}>
+            ADX: <b style={{ color: (cs.trend15m.adx ?? 0) >= cs.minAdx ? C.green : C.yellow }}>
+              {cs.trend15m.adx ?? "—"}
+            </b>
+          </span>
+          <span style={{ color: C.muted }}>
+            VWAP: <b style={{ color: C.text }}>{cs.vwap?.value ?? "—"}</b>
+          </span>
+          <span style={{ color: C.muted }}>
+            ATR(5m): <b style={{ color: C.text }}>{cs.atr5 ?? "—"}</b>
+            {cs.riskPoints != null && (
+              <> ({cs.riskPoints}pt SL)</>
+            )}
+          </span>
+          <span style={{ color: C.muted }}>
+            5m Stage: <b style={{ color: cs.triggered ? C.green : C.blue }}>{cs.stage}</b>
+          </span>
+          {cs.blocker && !cs.triggered && (
+            <span style={{ color: C.yellow, fontWeight: 600 }}>
+              Waiting: {cs.blocker}
+            </span>
+          )}
+          {cs.stopSpot != null && cs.target1Spot != null && (
+            <span style={{ color: C.green }}>
+              SL: <b>{cs.stopSpot}</b> · T1: <b>{cs.target1Spot}</b> · T2: <b>{cs.target2Spot ?? "—"}</b> · R:R <b>1:{cs.target1R}</b>
+            </span>
+          )}
+          <span
+            title={cs.checklist.map((c) => `${c.passed ? "✓" : "✕"} ${c.label}`).join("\n")}
+            style={{ color: C.muted, marginLeft: "auto", cursor: "help" }}
+          >
+            Checklist: <b style={{ color: cs.checklist.every((c) => c.passed) ? C.green : C.text }}>
+              {cs.checklist.filter((c) => c.passed).length}/{cs.checklist.length}
+            </b>
+          </span>
+        </div>
+        );
+      })()}
+      {(sig.bothSignals?.scalp?.emaStrategy || sig.emaStrategy) && (() => {
+        const es = sig.bothSignals?.scalp?.emaStrategy ?? sig.emaStrategy;
+        const plan = sig.bothSignals?.scalp?.tradePlan ?? sig.tradePlan;
+        return (
+        <div style={{
+          width: "100%", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center",
+          fontSize: 10, padding: "6px 8px", borderRadius: 6,
+          background: "rgba(0,0,0,0.22)", border: `1px solid ${C.border}`,
+        }}>
+          <span style={{
+            fontWeight: 700,
+            color: es.trend15m.trend === "BULLISH" ? C.green
+              : es.trend15m.trend === "BEARISH" ? C.red
+              : C.yellow,
+          }}>
+            {es.trendIntervalMinutes ?? 15}m{es.mode === "scalp" ? " Scalp" : ""}: {es.trend15m.trend}
+          </span>
+          <span style={{ color: C.muted }}>
+            EMA9: <b style={{ color: C.text }}>{es.trend15m.ema9 ?? "—"}</b>
+            {" · "}
+            EMA15: <b style={{ color: C.text }}>{es.trend15m.ema15 ?? "—"}</b>
+          </span>
+          <span style={{ color: C.muted }}>
+            ADX: <b style={{ color: es.adxOk ? C.green : C.yellow }}>{es.adx ?? "—"}</b>
+          </span>
+          <span style={{ color: C.muted }}>
+            VWAP: <b style={{ color: es.vwapOk ? C.green : C.yellow }}>{es.vwap ?? "—"}</b>
+          </span>
+          <span style={{ color: C.muted }}>
+            1m Stage: <b style={{ color: es.entry1m.triggered ? C.green : C.blue }}>{es.entry1m.stage}</b>
+          </span>
+          <span style={{ color: C.muted }}>
+            1m EMA9/15: <b style={{ color: C.text }}>{es.entry1m.ema9 ?? "—"}/{es.entry1m.ema15 ?? "—"}</b>
+          </span>
+          {plan && !sig.bothSignals ? (
+            <span style={{ color: C.green }}>
+              SL: <b>{plan.invalidationSpot}</b> · T1: <b>{plan.targetSpot}</b> · R:R <b>1:{plan.riskRewardRatio}</b>
+              {" · "}Δ <b>{plan.delta}</b>
+              {" · "}Fees <b>₹{plan.roundTripCost}</b>
+              {plan.maxHoldTheta != null && (
+                <> · 40m θ <b style={{ color: C.yellow }}>-₹{plan.maxHoldTheta}</b></>
+              )}
+            </span>
+          ) : es.entry1m.pullbackSwing != null && (
+            <span style={{ color: C.yellow }}>
+              SL Swing: <b>{es.entry1m.pullbackSwing}</b> (min 1:{es.minRiskReward ?? MIN_RISK_REWARD} net R:R)
+            </span>
+          )}
+          <span
+            title={es.checklist.map((c) => `${c.passed ? "✓" : "✕"} ${c.label}`).join("\n")}
+            style={{ color: C.muted, marginLeft: "auto", cursor: "help" }}
+          >
+            Checklist: <b style={{ color: es.checklist.every((c) => c.passed) ? C.green : C.text }}>
+              {es.checklist.filter((c) => c.passed).length}/{es.checklist.length}
+            </b>
+          </span>
+        </div>
+        );
+      })()}
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
         {[
           { l: "Current Price",     v: spot?.toFixed(1),            c: C.text   },
@@ -87,8 +223,8 @@ const ZonePill = React.memo(function ZonePill({ strike, primary, type }) {
 
 export const ZoneBadges = React.memo(function ZoneBadges({ sig }) {
   const pcrColor = parseFloat(sig.pcr) > 1.2 ? C.green : parseFloat(sig.pcr) < 0.8 ? C.red : C.yellow;
-  const oiColor  = sig.oiChangeBias === "Put writing / Bullish support"  ? C.green
-                 : sig.oiChangeBias === "Call writing / Bearish resistance" ? C.red
+  const oiColor  = sig.oiChangeBias === "Inferred bullish positioning" || sig.oiChangeBias === "Put writing / Bullish support" ? C.green
+                 : sig.oiChangeBias === "Inferred bearish positioning" || sig.oiChangeBias === "Call writing / Bearish resistance" ? C.red
                  : C.yellow;
 
   return (
@@ -127,7 +263,7 @@ export const ZoneBadges = React.memo(function ZoneBadges({ sig }) {
 
 // ─── Refresh Countdown & Latency Pill ─────────────────────────
 
-export const RefreshCountdown = React.memo(function RefreshCountdown({ fetchedAt, timestamp = null, now = Date.now() }) {
+export const RefreshCountdown = React.memo(function RefreshCountdown({ fetchedAt, timestamp = null, now = Date.now(), marketOpen = true }) {
   const [secs, setSecs] = useState(0);
 
   useEffect(() => {
@@ -144,12 +280,16 @@ export const RefreshCountdown = React.memo(function RefreshCountdown({ fetchedAt
   const marketTs = timestamp ? marketTimestamp(timestamp) : null;
   const latencySecs = Number.isFinite(marketTs) && marketTs > 0 ? Math.max(0, Math.round((now - marketTs) / 1000)) : null;
 
-  const latencyColor = latencySecs == null ? C.muted
+  const latencyColor = !marketOpen
+    ? C.muted
+    : latencySecs == null ? C.muted
     : latencySecs <= 60 ? C.green
     : latencySecs <= 120 ? C.yellow
     : C.red;
 
-  const latencyLabel = latencySecs == null ? null
+  const latencyLabel = !marketOpen
+    ? "Last close · Market closed"
+    : latencySecs == null ? null
     : latencySecs < 60 ? `${latencySecs}s ago`
     : latencySecs < 120 ? `${latencySecs}s ago (Lagging)`
     : `${Math.floor(latencySecs / 60)}m ${latencySecs % 60}s ago (Delayed)`;
@@ -158,7 +298,7 @@ export const RefreshCountdown = React.memo(function RefreshCountdown({ fetchedAt
     <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
       {latencyLabel && (
         <span
-          title={`Exchange timestamp: ${timestamp}. Calculated feed latency.`}
+          title={timestamp ? `Exchange timestamp: ${timestamp}.` : undefined}
           style={{
             fontSize: 10,
             padding: "2px 7px",
@@ -172,7 +312,7 @@ export const RefreshCountdown = React.memo(function RefreshCountdown({ fetchedAt
             gap: 4,
           }}
         >
-          <span style={{ fontSize: 7 }}>●</span> Feed: {latencyLabel}
+          <span style={{ fontSize: 7 }}>●</span> {marketOpen ? `Feed: ${latencyLabel}` : latencyLabel}
         </span>
       )}
 

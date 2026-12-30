@@ -152,7 +152,7 @@ export const InstitutionalPanel = React.memo(function InstitutionalPanel({
   // FIX #6: distToRes / distToSup are number|null — guard all comparison and
   // display sites so "null" / "Infinity" never reaches the DOM.
   const fmtDist = (val, prefix) =>
-    val != null && Number.isFinite(val) ? `${prefix}${val} pts` : "—";
+    val != null && Number.isFinite(val) ? `${prefix}${Math.round(val)} pts` : "—";
 
   const distVote = (distSup, distRes) => {
     if (!Number.isFinite(distSup) || !Number.isFinite(distRes))
@@ -821,26 +821,22 @@ export const InstitutionalPanel = React.memo(function InstitutionalPanel({
               upC: C.green,
               dnC: C.red,
             },
-          ].map(({ label, val, up, dn, upC, dnC }) => (
-            <div key={label} style={{ flex: 1, minWidth: 140 }}>
-              <div style={{ fontSize: 9, color: C.muted, marginBottom: 3 }}>
-                {label}
+          ].map(({ label, val, up, dn, upC, dnC }) => {
+            const color = val === 0 ? C.muted : val > 0 ? upC : dnC;
+            const text = val === 0 ? "No net change reported" : val > 0 ? up : dn;
+            return (
+              <div key={label} style={{ flex: 1, minWidth: 140 }}>
+                <div style={{ fontSize: 9, color: C.muted, marginBottom: 3 }}>
+                  {label}
+                </div>
+                <div style={{ fontSize: 13, fontWeight: 700, color }}>
+                  {val > 0 ? "+" : ""}
+                  {fmt(val)}
+                </div>
+                <div style={{ fontSize: 10, color }}>{text}</div>
               </div>
-              <div
-                style={{
-                  fontSize: 13,
-                  fontWeight: 700,
-                  color: val >= 0 ? upC : dnC,
-                }}
-              >
-                {val >= 0 ? "+" : ""}
-                {fmt(val)}
-              </div>
-              <div style={{ fontSize: 10, color: val >= 0 ? upC : dnC }}>
-                {val >= 0 ? up : dn}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </Card>
     </div>

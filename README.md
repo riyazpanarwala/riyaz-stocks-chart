@@ -35,7 +35,7 @@ A modern, high-performance Indian Stock Market (NSE & BSE) technical analysis, c
 | **Framework & UI** | Next.js 16 (App Router), React 19, Framer Motion, React Icons, React Select, React Window |
 | **Charting Engine** | `@riyazpanarwala/react-financial-charts`, Recharts, D3 Format (`d3-format`, `d3-time-format`) |
 | **Styling** | Sass (`.module.scss`, `.scss`), ThemeProvider (Dark/Light mode) |
-| **Data APIs & Services** | Upstox Market Data CDN, `yahoo-finance2`, `stock-nse-india`, `@zero65tech/indian-stock-market`, Axios, Next.js API Routes |
+| **Data APIs & Services** | Upstox Market Data CDN, `yahoo-finance2`, Internal NSE client (`axios`), `@zero65tech/indian-stock-market`, Axios, Next.js API Routes |
 | **Instruments Pipeline** | Upstox Daily Master Contract Feeds (`NSE.json.gz`, `BSE.json.gz`), Next.js 24h ISR Caching |
 | **AI** | Google Gen AI SDK (`@google/genai`), authenticated Server Actions, quantitative briefing fallback |
 | **Analysis & Tests** | `technicalindicators`, custom strategy/backtest engines, Node.js test runner, ESLint |

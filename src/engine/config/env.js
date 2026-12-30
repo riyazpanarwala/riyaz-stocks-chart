@@ -1,4 +1,8 @@
-import "dotenv/config";
+try {
+  process.loadEnvFile?.();
+} catch (err) {
+  if (err?.code !== "ENOENT") throw err;
+}
 
 function parseNonNegativeInt(value, fallback) {
   if (value == null || value === "") return fallback;

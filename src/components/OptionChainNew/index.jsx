@@ -8,17 +8,28 @@ import { AnimatePresence, motion } from "framer-motion";
 import { C } from "./constants.js";
 import FO_LIST from "./FOlist.js";
 import { pcrLabel } from "./utils/formatters.js";
+import { selectRecommendedOption } from "./utils/breakoutPlan.js";
+import { strikePitch } from "./utils/parsers.js";
 import { playBreakoutChime } from "./utils/soundAlerts.js";
+import {
+  sendBreakoutSignalTelegramAction,
+  sendMockTradeTelegramAction,
+  sendOptionBuySignalTelegramAction,
+} from "../../app/actions/optionSignalTelegram.js";
 
 // ── Hooks ─────────────────────────────────────────────────────
 import { useOptionChain }     from "./hooks/useOptionChain.js";
 import { useChainDerived }    from "./hooks/useChainDerived.js";
 import { useSnapshotHistory } from "./hooks/useSnapshotHistory.js";
 import { useSignalCandles } from "./hooks/useSignalCandles.js";
+import { useMockTrading } from "./hooks/useMockTrading.js";
+import { useShoonyaLiveOrder } from "./hooks/useShoonyaLiveOrder.js";
 import { PositionPanel } from "./ui/PositionPanel.jsx";
 
 // ── UI components ─────────────────────────────────────────────
 import { SymbolPicker }       from "./ui/SymbolPicker.jsx";
+import { ShoonyaAuthControl } from "./ui/ShoonyaAuthControl.jsx";
+import { MultiIndexStrip }    from "./ui/MultiIndexStrip.jsx";
 import { SignalBanner, ZoneBadges, RefreshCountdown, DataStaleWarning, LoadingSkeleton, ErrorPanel } from "./ui/StatusComponents.jsx";
 import { BreakoutActionCard } from "./ui/BreakoutActionCard.jsx";
 import { OIChart, DeltaOIChart } from "./ui/Charts.jsx";
@@ -33,6 +44,40 @@ import { OptionSpotChart }    from "./ui/OptionSpotChart.jsx";
 import { CallPutDiffTable }   from "./ui/CallPutDiffTable.jsx";
 import { ExpiryGammaWatch } from "./ui/ExpiryGammaWatch.jsx";
 import { IVChangeTracker, OITimeline } from "./ui/ChainHistoryPanels.jsx";
+import { MockTradingPanel } from "./ui/MockTradingPanel.jsx";
+import { OrderConfirmModal } from "./ui/OrderConfirmModal.jsx";
+import { PayoffBuilder } from "./ui/PayoffBuilder.jsx";
+import OptionPremiumChart from "./ui/OptionPremiumChart.jsx";
+
+function getDteBadge(expiryStr, nowMs) {
+  if (!expiryStr || typeof expiryStr !== "string") return null;
+  const trimmed = expiryStr.trim();
+  const mNamed = /^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/.exec(trimmed);
+  const mNumeric = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(trimmed);
+  const MONTHS = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 };
+  let expiryCloseMs = NaN;
+  if (mNamed && MONTHS[mNamed[2].toUpperCase()] !== undefined) {
+    // 15:30 IST = 10:00 UTC
+    expiryCloseMs = Date.UTC(Number(mNamed[3]), MONTHS[mNamed[2].toUpperCase()], Number(mNamed[1]), 10, 0, 0);
+  } else if (mNumeric) {
+    // NSE option-chain-v3 returns DD-MM-YYYY; parse explicitly as 15:30 IST (10:00 UTC)
+    expiryCloseMs = Date.UTC(Number(mNumeric[3]), Number(mNumeric[2]) - 1, Number(mNumeric[1]), 10, 0, 0);
+  } else {
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) expiryCloseMs = parsed;
+  }
+  if (!Number.isFinite(expiryCloseMs)) return null;
+  const diffMs = expiryCloseMs - nowMs;
+  if (diffMs <= 0) return { label: "Expired", color: C.red, bg: "#2d1212" };
+  const totalMins = Math.floor(diffMs / 60_000);
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+  const label = days > 0 ? `${days}d ${hours}h left` : `${hours}h ${mins}m left`;
+  const color = days === 0 ? C.red : days <= 2 ? C.yellow : C.purple;
+  const bg = days === 0 ? "#2d1212" : days <= 2 ? "#2d2200" : "#1a0a1a";
+  return { label, color, bg };
+}
 
 // ─── Tab definition ───────────────────────────────────────────
 
@@ -84,9 +129,17 @@ const findInstrument = (query) => {
 export default function App({ initialSymbol = null }) {
   const [instrument,     setInstrument]     = useState(() => initialSymbol ?? FO_LIST[0]);
   const [scalpMode,      setScalpMode]      = useState(false);
+  const [signalInterval, setSignalInterval] = useState(5);
+  const [signalMode,     setSignalMode]     = useState("both");
   const [activeTab,      setActiveTab]      = useState("oi");
   const [selectedExpiry, setSelectedExpiry] = useState(null);
+  const [premiumSelection, setPremiumSelection] = useState(null);
   const isInitializedRef = useRef(false);
+
+  const handleOpenStrikeChart = useCallback((strike, optionType) => {
+    setPremiumSelection({ strike, optionType, token: Date.now() });
+    setActiveTab("optionPremium");
+  }, []);
 
   // Sound alert state (Point 4)
   const [soundEnabled, setSoundEnabled] = useState(false);
@@ -135,13 +188,40 @@ export default function App({ initialSymbol = null }) {
   }, [instrument]);
 
   const isIndex = instrument.type === "index";
+  const isCommodity = instrument.type === "commodity";
   const [now, setNow] = useState(Date.now);
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 5000); return () => clearInterval(id); }, []);
 
   // ── Data fetching ─────────────────────────────────────────
-  const { rawData, prevRawData, loading, error, fetchedAt, retry, mktStatus } =
-    useOptionChain(instrument);
-  const candles = useSignalCandles(instrument, fetchedAt);
+  const {
+    rawData,
+    prevRawData,
+    loading,
+    error,
+    fetchedAt,
+    retry,
+    mktStatus,
+    dataSource,
+    isWsConnected,
+    wsStatus,
+    wsHealth,
+  } = useOptionChain(instrument, selectedExpiry);
+  const candles = useSignalCandles(instrument, signalInterval, {
+    spot: rawData?.underlyingValue,
+    isWsConnected: dataSource === "shoonya" && isWsConnected,
+  });
+  const candles5m = useSignalCandles(instrument, 5, {
+    spot: rawData?.underlyingValue,
+    isWsConnected: dataSource === "shoonya" && isWsConnected,
+  });
+  const candles15m = useSignalCandles(instrument, 15, {
+    spot: rawData?.underlyingValue,
+    isWsConnected: dataSource === "shoonya" && isWsConnected,
+  });
+  const candles1m = useSignalCandles(instrument, 1, {
+    spot: rawData?.underlyingValue,
+    isWsConnected: dataSource === "shoonya" && isWsConnected,
+  });
 
   // ── Reset UI state on symbol change ──────────────────────
   useEffect(() => {
@@ -153,11 +233,11 @@ export default function App({ initialSymbol = null }) {
   const {
     rows, prevRows, displayRows, prevDisplayRows,
     expiries, activeExpiry, underlyingValue,
-    atm, pcr, maxPain, sig, chartData,
+    atm, pcr, maxPain, sig, chartSig, scalpSig, chartData,
     straddleInfo, tYears,
     activeRange,
-  } = useChainDerived({ rawData, prevRawData, isIndex, selectedExpiry, scalpMode, lotSize: instrument.lot,
-    candles, marketOpen: mktStatus?.open && !error, now });
+  } = useChainDerived({ rawData, prevRawData, isIndex, isCommodity, selectedExpiry, scalpMode, lotSize: instrument.lot, symbol: instrument.symbol,
+    candles, candles5m, candles15m, candles1m, signalMode, marketOpen: mktStatus?.open && !error, now, signalInterval });
 
   // ── Snapshot history + breakout signals ──────────────────
   const { breakoutSignals, snapshots } = useSnapshotHistory({
@@ -166,21 +246,127 @@ export default function App({ initialSymbol = null }) {
     instrument, activeExpiry, timestamp: error ? null : rawData?.timestamp, candles, now, marketOpen: mktStatus?.open && !error,
   });
 
-  // ── Audio alert trigger for high-strength breakouts (Point 4) ──
+  // ── Localhost Mock Trading Engine ────────────────────────
+  const mockTrading = useMockTrading({
+    instrument,
+    activeExpiry,
+    rows,
+    spot: underlyingValue,
+    atm,
+    sig,
+    breakoutSignals,
+    marketOpen: Boolean(mktStatus?.open && !error),
+    now,
+  });
+
+  // ── 1-Click Shoonya Live Order Prompt + SL/Trail Manager ─
+  const liveOrder = useShoonyaLiveOrder({
+    instrument,
+    activeExpiry,
+    rows,
+    spot: underlyingValue,
+    atm,
+    sig,
+    breakoutSignals,
+    now,
+  });
+
+  // ── Audio alert trigger for 65%+ high-conviction breakouts ─
   const lastAlertedBreakoutRef = useRef(null);
   useEffect(() => {
-    const topBreakout = breakoutSignals?.find((s) => (s.strength ?? 0) >= 80);
+    const topBreakout = breakoutSignals?.find((s) => (s.strength ?? 0) >= 65);
     if (!topBreakout) {
       lastAlertedBreakoutRef.current = null;
       return;
     }
-    if (!soundEnabled) return;
     const key = `${instrument?.symbol}:${activeExpiry}:${topBreakout.id}`;
     if (key !== lastAlertedBreakoutRef.current) {
       lastAlertedBreakoutRef.current = key;
-      playBreakoutChime();
+      if (soundEnabled) playBreakoutChime();
+      sendBreakoutSignalTelegramAction({
+        symbol: instrument?.symbol,
+        expiry: activeExpiry,
+        spot: underlyingValue,
+        signal: topBreakout,
+      }).catch(() => {});
     }
-  }, [breakoutSignals, soundEnabled, instrument?.symbol, activeExpiry]);
+  }, [breakoutSignals, soundEnabled, instrument?.symbol, activeExpiry, underlyingValue]);
+
+  // ── Telegram alert trigger for confirmed BUY CALL / BUY PUT (parallel per strategy) ─
+  const sentTelegramKeysRef = useRef(new Set());
+  useEffect(() => {
+    const candidates = signalMode === "both"
+      ? [
+          { label: "Chart 5m", s: chartSig },
+          { label: "Scalp 5m", s: scalpSig },
+        ]
+      : [
+          { label: signalMode === "scalp" ? "Scalp 5m" : "Chart 5m", s: sig },
+        ];
+
+    const pitch = strikePitch(rows, underlyingValue) || (isIndex ? 50 : 10);
+    for (const { label, s } of candidates) {
+      if (!s || (s.rawSignal !== "BUY CALL" && s.rawSignal !== "BUY PUT")) continue;
+      if (!s.contract || !s.tradePlan) continue;
+      const isBull = s.rawSignal === "BUY CALL";
+      const recommended = selectRecommendedOption({
+        rows,
+        atm,
+        pitch,
+        isBull,
+        isBear: !isBull,
+        lotSize: instrument?.lot ?? 1,
+      });
+      const resolvedContract = recommended?.valid
+        ? {
+            ...s.contract,
+            strike: recommended.strike,
+            side: recommended.side,
+            strikeTag: recommended.strikeTag,
+            bid: recommended.quote?.valid ? recommended.quote.bid : s.contract.bid,
+            ask: recommended.quote?.valid ? recommended.quote.ask : s.contract.ask,
+            spreadPct: recommended.quote?.valid ? recommended.quote.spreadPct : s.contract.spreadPct,
+          }
+        : s.contract;
+      const triggerCandleTs = s.emaStrategy?.entry1m?.triggerCandleTs ?? s.chartStrategy?.triggerCandleTs ?? null;
+      const key = `${label}:${instrument?.symbol}:${activeExpiry}:${resolvedContract.side}:${resolvedContract.strike}:${triggerCandleTs ?? "na"}`;
+      if (sentTelegramKeysRef.current.has(key)) continue;
+      if (sentTelegramKeysRef.current.size >= 200) {
+        sentTelegramKeysRef.current.delete(sentTelegramKeysRef.current.values().next().value);
+      }
+      sentTelegramKeysRef.current.add(key);
+
+      sendOptionBuySignalTelegramAction({
+        strategyLabel: label,
+        symbol: instrument?.symbol,
+        expiry: activeExpiry,
+        rawSignal: s.rawSignal,
+        spot: underlyingValue,
+        contract: resolvedContract,
+        tradePlan: s.tradePlan,
+        trend15m: s.chartStrategy?.trend15m ?? s.emaStrategy?.trend15m,
+        triggerCandleTs,
+        reason: s.reason,
+      }).catch(() => {});
+    }
+  }, [sig, chartSig, scalpSig, signalMode, rows, atm, isIndex, instrument?.symbol, instrument?.lot, activeExpiry, underlyingValue]);
+
+  // ── Telegram alert trigger for newly opened mock trades ──
+  const seenMockTradeIdsRef = useRef(null);
+  useEffect(() => {
+    const todayTrades = mockTrading.todayTrades ?? [];
+    if (seenMockTradeIdsRef.current === null) {
+      // Seed with already-persisted trades on initial mount so reloads don't re-alert
+      seenMockTradeIdsRef.current = new Set(todayTrades.map((t) => t.id));
+      return;
+    }
+    for (const trade of todayTrades) {
+      if (!trade?.id || seenMockTradeIdsRef.current.has(trade.id)) continue;
+      seenMockTradeIdsRef.current.add(trade.id);
+      if (trade.status !== "OPEN") continue;
+      sendMockTradeTelegramAction(trade).catch(() => {});
+    }
+  }, [mockTrading.todayTrades]);
 
   // ── Handlers ─────────────────────────────────────────────
   const handleSymbolChange = useCallback((ins) => setInstrument(ins), []);
@@ -195,19 +381,27 @@ export default function App({ initialSymbol = null }) {
 
   // FIX #6: guard distToRes/distToSup (now number|null) in footer display.
   const fmtFooterDist = (val, prefix) =>
-    val != null && Number.isFinite(val) ? `${prefix}${val}` : "—";
+    val != null && Number.isFinite(val) ? `${prefix}${Math.round(val)}` : "—";
 
   return (
     <div style={{ background: C.bg, minHeight: "100vh", color: C.text, fontFamily: "'IBM Plex Mono',monospace" }}>
       <div style={{ maxWidth: 1200, margin: "0 auto", padding: "12px 12px 24px" }}>
+
+        {/* Live Multi-Index Quick-Switch Strip (Shoonya WS) */}
+        <MultiIndexStrip
+          enabled={dataSource === "shoonya"}
+          activeSymbol={instrument.symbol}
+          onSelectInstrument={handleSymbolChange}
+        />
 
         {/* ═══ TOP BAR ══════════════════════════════════════ */}
         <div style={{ marginBottom: 12 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
             <SymbolPicker selected={instrument} onChange={handleSymbolChange} />
 
-            {!isIndex && expiries.length > 0 && (
+            {expiries.length > 0 && (
               <select
+                aria-label="Select Expiry"
                 value={activeExpiry || ""}
                 onChange={(e) => setSelectedExpiry(e.target.value)}
                 style={{
@@ -232,6 +426,73 @@ export default function App({ initialSymbol = null }) {
             >
               ⚡ {scalpMode ? "NEARBY ONLY" : "NEARBY STRIKES"}
             </button>
+
+            {/* Signal Candle Timeframe Selector (Scalping vs Swing) */}
+            <div
+              title="Signal candle timeframe: 1m/3m for fast scalping, 5m/15m for swing"
+              style={{
+                display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
+                border: `1px solid ${C.border}`, borderRadius: 7, padding: 2, background: C.surface,
+              }}
+            >
+              <span style={{ fontSize: 10, color: C.muted, padding: "0 5px", fontWeight: 600 }}>TF</span>
+              {[
+                { id: 1, label: "1m" },
+                { id: 3, label: "3m" },
+                { id: 5, label: "5m" },
+                { id: 15, label: "15m" },
+              ].map((tf) => {
+                const active = signalInterval === tf.id;
+                return (
+                  <button
+                    key={tf.id}
+                    type="button"
+                    onClick={() => setSignalInterval(tf.id)}
+                    style={{
+                      border: 0, borderRadius: 5, padding: "5px 8px", cursor: "pointer",
+                      background: active ? "#14253d" : "transparent",
+                      color: active ? C.blue : C.muted,
+                      fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: active ? 700 : 500,
+                    }}
+                  >
+                    {tf.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Strategy Mode Toggle: Both (parallel) vs Chart 5m vs Scalp 5m */}
+            <div
+              title="Strategy mode: Both runs Chart 5m and Scalp 5m in parallel and tags Telegram/mock trades by strategy"
+              style={{
+                display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
+                border: `1px solid ${signalMode === "both" ? C.green : signalMode === "chart" ? "#2dd4bf" : C.yellow}`,
+                borderRadius: 7, padding: 2, background: C.surface,
+              }}
+            >
+              {[
+                { id: "both", label: "Both", activeBg: "#0d2a16", activeColor: C.green },
+                { id: "chart", label: "Chart 5m", activeBg: "#0d2b24", activeColor: "#2dd4bf" },
+                { id: "scalp", label: "Scalp 5m", activeBg: "#2e240b", activeColor: C.yellow },
+              ].map((m) => {
+                const active = signalMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSignalMode(m.id)}
+                    style={{
+                      border: 0, borderRadius: 5, padding: "5px 8px", cursor: "pointer",
+                      background: active ? m.activeBg : "transparent",
+                      color: active ? m.activeColor : C.muted,
+                      fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: active ? 700 : 500,
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
 
             {/* Sound Toggle (Point 4) */}
             <button
@@ -265,7 +526,7 @@ export default function App({ initialSymbol = null }) {
 
             <div style={{ marginLeft: "auto" }}>
               {loading   ? <span style={{ fontSize: 10, color: C.blue }}>● Loading…</span>
-             : fetchedAt ? <RefreshCountdown fetchedAt={fetchedAt} timestamp={error ? null : rawData?.timestamp} now={now} />
+             : fetchedAt ? <RefreshCountdown fetchedAt={fetchedAt} timestamp={error ? null : rawData?.timestamp} now={now} marketOpen={Boolean(mktStatus?.open && !error)} />
              : null}
             </div>
           </div>
@@ -324,15 +585,122 @@ export default function App({ initialSymbol = null }) {
           </div>
 
           {/* Meta pills */}
-          <div style={{ marginTop: 4, display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <div style={{ marginTop: 4, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            {/* Live Data Source / Fallback indicator */}
+            <span
+              title={
+                dataSource === "shoonya"
+                  ? (isWsConnected
+                      ? `Streaming live ticks via Shoonya WebSocket · ${wsHealth?.ticksPerMin ?? 0} ticks/min${wsHealth?.lastTickAt ? ` · last tick ${Math.max(0, Math.round((now - wsHealth.lastTickAt) / 1000))}s ago` : ""}`
+                      : `Shoonya WebSocket: ${wsStatus}`)
+                  : "Shoonya offline or unconfigured. Operating on NSE fallback with 30s auto-refresh."
+              }
+              style={{
+                fontSize: 10,
+                fontWeight: 600,
+                padding: "2px 8px",
+                borderRadius: 4,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+                background:
+                  dataSource === "shoonya"
+                    ? (isWsConnected ? "#052e16" : "#2d2200")
+                    : "#2a1e05",
+                color:
+                  dataSource === "shoonya"
+                    ? (isWsConnected ? C.green : C.yellow)
+                    : C.yellow,
+                border: `1px solid ${
+                  dataSource === "shoonya"
+                    ? (isWsConnected ? "#14532d" : "#713f12")
+                    : "#713f12"
+                }`,
+              }}
+            >
+              <span
+                style={{
+                  width: 6,
+                  height: 6,
+                  borderRadius: "50%",
+                  background:
+                    dataSource === "shoonya"
+                      ? (isWsConnected ? C.green : C.yellow)
+                      : C.yellow,
+                  boxShadow:
+                    dataSource === "shoonya" && isWsConnected
+                      ? `0 0 6px ${C.green}`
+                      : "none",
+                  display: "inline-block",
+                }}
+              />
+              {dataSource === "shoonya"
+                ? (isWsConnected ? "Shoonya (Live WS)" : "Shoonya (Connecting…)")
+                : (rawData?.shoonyaAuthExpired ? "Shoonya Token Expired · NSE Fallback" : "NSE (Fallback · 30s)")}
+            </span>
+
+            <ShoonyaAuthControl
+              dataSource={dataSource}
+              isWsConnected={isWsConnected}
+              authExpired={Boolean(rawData?.shoonyaAuthExpired)}
+              authStatus={rawData?.shoonyaStatus || null}
+              onConnected={retry}
+            />
+
+            {rawData?.vix?.value > 0 && (
+              <span
+                title={`Live India VIX via Shoonya${rawData.vix.close > 0 ? ` (Prev close: ${rawData.vix.close.toFixed(2)})` : ""}`}
+                style={{
+                  fontSize: 10,
+                  fontWeight: 700,
+                  padding: "2px 8px",
+                  borderRadius: 4,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  background: rawData.vix.percentChange >= 2 ? "#2d1212" : rawData.vix.percentChange <= -2 ? "#052e16" : C.surface2,
+                  color: rawData.vix.percentChange > 0 ? C.red : rawData.vix.percentChange < 0 ? C.green : C.yellow,
+                  border: `1px solid ${rawData.vix.percentChange > 0 ? "#7f1d1d" : rawData.vix.percentChange < 0 ? "#14532d" : C.border}`,
+                }}
+              >
+                VIX {rawData.vix.value.toFixed(2)}
+                {Number.isFinite(rawData.vix.percentChange) && rawData.vix.percentChange !== 0 && (
+                  <span>
+                    ({rawData.vix.percentChange > 0 ? "+" : ""}{rawData.vix.percentChange.toFixed(2)}%)
+                  </span>
+                )}
+              </span>
+            )}
+
             <span style={{ fontSize: 10, background: C.surface2, color: C.muted, padding: "2px 8px", borderRadius: 4 }}>
               Lot size: <b style={{ color: C.text }}>{instrument.lot}</b>
             </span>
-            {!isIndex && activeExpiry && (
-              <span style={{ fontSize: 10, background: "#1a0a1a", color: C.purple, padding: "2px 8px", borderRadius: 4 }}>
-                Expiry: {activeExpiry}
-              </span>
-            )}
+            {activeExpiry && (() => {
+              const dte = getDteBadge(activeExpiry, now);
+              return (
+                <>
+                  <span style={{ fontSize: 10, background: "#1a0a1a", color: C.purple, padding: "2px 8px", borderRadius: 4 }}>
+                    Expiry: {activeExpiry}
+                  </span>
+                  {dte && (
+                    <span
+                      title="Time remaining until expiry close (15:30 IST)"
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 700,
+                        background: dte.bg,
+                        color: dte.color,
+                        border: `1px solid ${dte.color}44`,
+                        padding: "2px 8px",
+                        borderRadius: 4,
+                      }}
+                    >
+                      ⏳ {dte.label}
+                    </span>
+                  )}
+                </>
+              );
+            })()}
             {scalpMode && (
               <span style={{ fontSize: 10, background: "#2d2200", color: C.yellow, padding: "2px 8px", borderRadius: 4 }}>
                 Showing ±{activeRange} points from current price
@@ -374,6 +742,8 @@ export default function App({ initialSymbol = null }) {
               now={now}
               marketOpen={mktStatus?.open}
               expiry={activeExpiry}
+              isCommodity={isCommodity}
+              isShoonya={dataSource === "shoonya"}
             />
             {sig && <ZoneBadges sig={sig} />}
             {straddleInfo && <StraddleBanner straddleInfo={straddleInfo} lotSize={instrument.lot} />}
@@ -383,17 +753,25 @@ export default function App({ initialSymbol = null }) {
             <div style={{ display: "flex", gap: 3, marginBottom: 10, borderBottom: `1px solid ${C.border}`, paddingBottom: 4, flexWrap: "wrap" }}>
               <Tab id="oi"       label="OI Chart"          activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="candle"   label="🕯️ Candle Chart"   activeTab={activeTab} setActiveTab={setActiveTab} />
+              <Tab id="optionPremium" label="Option Premium" activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="doi"      label="ΔOI Activity"      activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="oiTimeline" label="OI Timeline" activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="ivTracker" label="IV Tracker" activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="trend"    label="🎯 Max Pain & PCR" activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="cpdiff"   label="⚖️ ATM ±5 Diff"    activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="table"    label="Strike Table"       activeTab={activeTab} setActiveTab={setActiveTab} />
+              <Tab id="payoff"   label="📐 Payoff"          activeTab={activeTab} setActiveTab={setActiveTab} />
               <Tab id="inst"     label="🧠 Smart Money"    activeTab={activeTab} setActiveTab={setActiveTab} />
               {instrument.symbol === "NIFTY" && (
                 <Tab id="nextday"  label="🔮 3:15 Next-Day Setup" activeTab={activeTab} setActiveTab={setActiveTab} />
               )}
               <Tab id="breakout" label={`⚡ Breakouts${breakoutSignals.length ? ` (${breakoutSignals.length})` : ""}`} activeTab={activeTab} setActiveTab={setActiveTab} />
+              <Tab
+                id="mock"
+                label={`🧪 Mock Trading${mockTrading.trades.length ? ` (${mockTrading.stats.openCount > 0 ? `${mockTrading.stats.openCount} Open · ` : ""}${mockTrading.stats.netPnlRs >= 0 ? "+" : "-"}₹${Math.abs(Math.round(mockTrading.stats.netPnlRs))})` : ""}`}
+                activeTab={activeTab}
+                setActiveTab={setActiveTab}
+              />
               {!isIndex && <Tab id="expiry" label="All Expiries" activeTab={activeTab} setActiveTab={setActiveTab} />}
             </div>
 
@@ -430,6 +808,17 @@ export default function App({ initialSymbol = null }) {
                       maxPain={maxPain}
                       sig={sig}
                       straddleInfo={straddleInfo}
+                    />
+                  )}
+                  {activeTab === "optionPremium" && (
+                    <OptionPremiumChart
+                      instrument={instrument}
+                      activeExpiry={activeExpiry}
+                      expiries={expiries}
+                      atm={atm}
+                      rows={rows}
+                      spot={underlyingValue}
+                      externalSelection={premiumSelection}
                     />
                   )}
                   {activeTab === "doi"     && <DeltaOIChart chartData={chartData} atm={atm} />}
@@ -470,6 +859,20 @@ export default function App({ initialSymbol = null }) {
                       snapshots={snapshots}
                       timestamp={error ? null : rawData?.timestamp}
                       now={now}
+                      onOpenChart={handleOpenStrikeChart}
+                      onOpenOrder={dataSource === "shoonya" ? liveOrder.openConfirmForStrike : null}
+                    />
+                  )}
+                  {activeTab === "payoff"  && (
+                    <PayoffBuilder
+                      rows={rows}
+                      spot={underlyingValue}
+                      atm={atm}
+                      lotSize={instrument.lot}
+                      straddleInfo={straddleInfo}
+                      vix={rawData?.vix || null}
+                      marketOpen={Boolean(mktStatus?.open && !error)}
+                      sig={sig}
                     />
                   )}
                   {activeTab === "inst"    && (
@@ -484,6 +887,7 @@ export default function App({ initialSymbol = null }) {
                   {activeTab === "nextday" && instrument.symbol === "NIFTY" && <NextDaySignalPanel rows={rows} spot={underlyingValue}
                     timestamp={error ? null : rawData.timestamp} candles={candles} now={now} marketOpen={mktStatus?.open} expiry={activeExpiry} sig={sig} />}
                   {activeTab === "breakout" && <BreakoutPanel signals={breakoutSignals} fetchedAt={fetchedAt} />}
+                  {activeTab === "mock" && <MockTradingPanel {...mockTrading} liveOrder={liveOrder} now={now} />}
                   {activeTab === "expiry" && !isIndex && (
                     <ExpiryCards
                       rawData={rawData} expiries={expiries} activeExpiry={activeExpiry}
@@ -534,6 +938,19 @@ export default function App({ initialSymbol = null }) {
           </>
         )}
       </div>
+
+      {/* Shoonya 1-Click Live Order Confirmation Popup */}
+      <OrderConfirmModal
+        pendingSignal={liveOrder.pendingSignal}
+        availableMargin={liveOrder.availableMargin}
+        marginError={liveOrder.marginError}
+        submitting={liveOrder.submitting}
+        orderError={liveOrder.orderError}
+        defaultLots={mockTrading.lots}
+        now={now}
+        onConfirm={liveOrder.confirmAndBuy}
+        onCancel={liveOrder.cancelPendingSignal}
+      />
     </div>
   );
 }

@@ -38,6 +38,29 @@ export const THRESHOLDS = Object.freeze({
 });
 
 // ═══════════════════════════════════════════════════════════════
+// DEFAULT NOISE THRESHOLDS  (per instrument class)
+// Used by UI/derived analytics so tiny ticks (+0.05 LTP, +1 OI)
+// are not classified as directional buildup. Pure primitives in
+// utils/analysis.js still default to 0 when called without context.
+// ═══════════════════════════════════════════════════════════════
+export const DEFAULT_NOISE_THRESHOLDS = Object.freeze({
+  index:     Object.freeze({ priceNoise: 0.25, oiNoise: 500 }),
+  stock:     Object.freeze({ priceNoise: 0.15, oiNoise: 200 }),
+  commodity: Object.freeze({ priceNoise: 0.50, oiNoise: 25 }),
+});
+
+/**
+ * Resolve calibrated noise thresholds for an instrument class.
+ * @param {{ isIndex?: boolean, isCommodity?: boolean }} [opts]
+ * @returns {{ priceNoise: number, oiNoise: number }}
+ */
+export function resolveNoiseThresholds({ isIndex = false, isCommodity = false } = {}) {
+  if (isCommodity) return DEFAULT_NOISE_THRESHOLDS.commodity;
+  if (isIndex) return DEFAULT_NOISE_THRESHOLDS.index;
+  return DEFAULT_NOISE_THRESHOLDS.stock;
+}
+
+// ═══════════════════════════════════════════════════════════════
 // AUTO-REFRESH INTERVAL
 // ═══════════════════════════════════════════════════════════════
 export const REFRESH_MS = 30_000;
@@ -64,3 +87,36 @@ export const EMPTY_OPTION_LEG = Object.freeze({
   totalTradedVolume: 0, lastPrice: 0, change: 0,
   impliedVolatility: 0,
 });
+
+// ═══════════════════════════════════════════════════════════════
+// YAHOO FINANCE TICKER RESOLUTION
+// ═══════════════════════════════════════════════════════════════
+export const YAHOO_INDEX_TICKERS = Object.freeze({
+  SENSEX:     "^BSESN",
+  BANKEX:     "^BSEBANK",
+  NIFTY:      "^NSEI",
+  BANKNIFTY:  "^NSEBANK",
+  FINNIFTY:   "NIFTY_FIN_SERVICE.NS",
+  MIDCPNIFTY: "NIFTY_MID_SELECT.NS",
+  NIFTYNXT50: "NIFTY_NEXT_50.NS",
+});
+
+const MCX_COMMODITY_SYMBOLS = new Set([
+  "CRUDEOIL", "CRUDEOILM", "NATURALGAS", "GOLD", "GOLDM",
+  "SILVER", "SILVERM", "SILVERMIC", "COPPER", "ZINC",
+  "ALUMINIUM", "LEAD", "NICKEL",
+]);
+
+/**
+ * Resolves the Yahoo Finance ticker for an F&O instrument, or null when
+ * no Yahoo Finance `.NS` spot ticker exists (e.g. MCX commodities).
+ * @param {object} instrument - Instrument from FO_LIST
+ * @returns {string|null} Yahoo Finance ticker, or null if unsupported
+ */
+export function resolveYahooTicker(instrument) {
+  if (!instrument?.symbol) return "^NSEI";
+  if (instrument.type === "commodity") return null;
+  const sym = instrument.symbol.toUpperCase();
+  if (MCX_COMMODITY_SYMBOLS.has(sym)) return null;
+  return YAHOO_INDEX_TICKERS[sym] ?? `${sym}.NS`;
+}

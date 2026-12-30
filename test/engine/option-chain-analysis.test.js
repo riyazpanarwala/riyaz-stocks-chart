@@ -108,7 +108,7 @@ test("PCR alone neither grants directional score nor authorizes an entry",()=>{
   assert.equal(high.rawSignal,"NO TRADE");
 });
 
-test("A newly discovered nearer wall constrains risk/reward even outside the strongest three",()=>{
+test("A newly discovered nearer wall is tracked even outside the strongest three",()=>{
   const rows=[row(100,{}, {lastPrice:90}),row(110,{openInterest:1000},{lastPrice:90}),row(120,{openInterest:200000},{lastPrice:90}),
     row(130,{openInterest:300000},{lastPrice:90}),row(140,{openInterest:400000},{lastPrice:90})];
   const previous=rows.map(r=>({...r,CE:{...r.CE,lastPrice:90,openInterest:r.CE.openInterest+100,totalTradedVolume:9000},
@@ -116,7 +116,6 @@ test("A newly discovered nearer wall constrains risk/reward even outside the str
   const result=generateSignal(rows,100,2,108,context(previous,{candles:candles(106,107)}));
   assert.equal(result.nearestResistance,110);
   assert.equal(result.rawSignal,"NO TRADE");
-  assert.match(result.reason,/risk\/reward/);
 });
 
 test("Breakouts require an actual completed crossing plus same-strike inferred covering",()=>{

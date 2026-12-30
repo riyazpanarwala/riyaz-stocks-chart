@@ -77,7 +77,96 @@ function getStrikeBuildup(row, atm, oi15m = null) {
   }
 }
 
-const StrikeRowOI = React.memo(function StrikeRowOI({ row, atm, sig, oiInterval = "today", delta15m = null }) {
+function renderPriceWithAtp(leg) {
+  const lp = leg?.lastPrice ?? 0;
+  const ap = leg?.averagePrice ?? 0;
+  const hasAtp = ap > 0;
+  const aboveAtp = hasAtp && lp >= ap;
+
+  const bid = leg?.bidprice ?? 0;
+  const ask = leg?.askPrice ?? 0;
+  const hasSpread = bid > 0 && ask > 0 && ask >= bid;
+  const mid = hasSpread ? (bid + ask) / 2 : 0;
+  const spreadPct = mid > 0 ? ((ask - bid) / mid) * 100 : null;
+  const spreadColor = spreadPct == null ? C.muted : spreadPct <= 0.5 ? C.green : spreadPct <= 1.5 ? C.yellow : C.red;
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 1 }}>
+      <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+        <span>₹{lp}</span>
+        {spreadPct != null && (
+          <span
+            title={`Bid-Ask Spread: ₹${bid.toFixed(2)} / ₹${ask.toFixed(2)} (${spreadPct.toFixed(2)}%)`}
+            style={{
+              fontSize: 8.5,
+              fontWeight: 700,
+              padding: "0 3px",
+              borderRadius: 3,
+              color: spreadColor,
+              background: spreadPct > 1.5 ? "#2d1212" : spreadPct > 0.5 ? "#2d2200" : "#052e16",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {spreadPct.toFixed(1)}%
+          </span>
+        )}
+      </div>
+      {hasAtp && (
+        <span
+          title={`Intraday Option ATP/VWAP: ₹${ap.toFixed(2)} (${aboveAtp ? "Above" : "Below"} VWAP)`}
+          style={{ fontSize: 9, fontWeight: 600, color: aboveAtp ? C.green : C.red, whiteSpace: "nowrap" }}
+        >
+          {aboveAtp ? "▲" : "▼"} ATP ₹{ap.toFixed(1)}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function renderRowActions(row, side, onOpenChart, onOpenOrder) {
+  const leg = row?.[side];
+  const canChart = Boolean(onOpenChart);
+  const canOrder = Boolean(onOpenOrder && leg?.tradingSymbol && leg?.lastPrice > 0);
+  if (!canChart && !canOrder) return null;
+  const btnBase = {
+    padding: "1px 4px",
+    fontSize: 10,
+    lineHeight: 1.2,
+    borderRadius: 3,
+    border: `1px solid ${C.border}`,
+    background: C.surface2,
+    color: C.muted,
+    cursor: "pointer",
+  };
+  return (
+    <span style={{ display: "inline-flex", gap: 3, marginLeft: 4, verticalAlign: "middle" }}>
+      {canChart && (
+        <button
+          type="button"
+          onClick={() => onOpenChart(row.strikePrice, side)}
+          title={`Open ${row.strikePrice} ${side} Option Premium Chart`}
+          style={btnBase}
+        >
+          📈
+        </button>
+      )}
+      {canOrder && (
+        <button
+          type="button"
+          onClick={() => onOpenOrder(row, side)}
+          title={`Quick order modal for ${leg.tradingSymbol}`}
+          style={{ ...btnBase, color: side === "CE" ? C.green : C.red }}
+        >
+          ⚡
+        </button>
+      )}
+    </span>
+  );
+}
+
+const StrikeRowOI = React.memo(function StrikeRowOI({
+  row, atm, sig, oiInterval = "today", delta15m = null, onOpenChart, onOpenOrder,
+}) {
   const { strikePrice: sp, CE, PE } = row;
   const isATM = sp === atm;
   const isSup = sig?.topSupport?.includes(sp)    ?? false;
@@ -101,7 +190,12 @@ const StrikeRowOI = React.memo(function StrikeRowOI({ row, atm, sig, oiInterval 
       }}>
         {ceDelta == null ? "—" : `${ceDelta > 0 ? "+" : ""}${ceDelta.toLocaleString()}`}
       </td>
-      <td style={{ padding: "4px 6px", textAlign: "right", color: C.text }}>₹{CE.lastPrice}</td>
+      <td style={{ padding: "4px 6px", textAlign: "right", color: C.text }}>
+        <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 2 }}>
+          {renderPriceWithAtp(CE)}
+          {renderRowActions(row, "CE", onOpenChart, onOpenOrder)}
+        </div>
+      </td>
       <td style={{ padding: "4px 8px", textAlign: "center", fontWeight: 700,
         color:      isATM ? C.blue : isRes ? C.red : isSup ? C.green : C.text,
         background: isATM ? "#1c2a3a" : undefined,
@@ -116,7 +210,12 @@ const StrikeRowOI = React.memo(function StrikeRowOI({ row, atm, sig, oiInterval 
       }}>
         {peDelta == null ? "—" : `${peDelta > 0 ? "+" : ""}${peDelta.toLocaleString()}`}
       </td>
-      <td style={{ padding: "4px 6px", textAlign: "right", color: C.text }}>₹{PE.lastPrice}</td>
+      <td style={{ padding: "4px 6px", textAlign: "right", color: C.text }}>
+        <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 2 }}>
+          {renderPriceWithAtp(PE)}
+          {renderRowActions(row, "PE", onOpenChart, onOpenOrder)}
+        </div>
+      </td>
       <td style={{ padding: "4px 6px", textAlign: "right", color: buColor, whiteSpace: "nowrap", fontSize: 10 }}>
         {buLabel}
       </td>
@@ -174,6 +273,8 @@ export const StrikeTable = React.memo(function StrikeTable({
   snapshots = [],
   timestamp = null,
   now = Date.now(),
+  onOpenChart = null,
+  onOpenOrder = null,
 }) {
   const [viewMode, setViewMode] = useState("oi"); // "oi" | "greeks" | "diff"
   const [oiInterval, setOiInterval] = useState("today"); // "today" | "15m"
@@ -351,6 +452,8 @@ export const StrikeTable = React.memo(function StrikeTable({
                     sig={sig}
                     oiInterval={oiInterval}
                     delta15m={delta15mMap.get(r.strikePrice)}
+                    onOpenChart={onOpenChart}
+                    onOpenOrder={onOpenOrder}
                   />
                 ) : (
                   <StrikeRowGreeks

@@ -10,27 +10,8 @@
 "use client";
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { C } from "../constants.js";
+import { C, resolveYahooTicker } from "../constants.js";
 import { getFinanceDataAction } from "../../../app/actions/finance.js";
-
-/**
- * Resolves the Yahoo Finance symbol for an instrument.
- * @param {object} instrument - Instrument from FO_LIST
- * @returns {string} Yahoo Finance ticker
- */
-function resolveYahooTicker(instrument) {
-  if (!instrument?.symbol) return "^NSEI";
-  const sym = instrument.symbol.toUpperCase();
-  const INDEX_MAP = {
-    NIFTY: "^NSEI",
-    BANKNIFTY: "^NSEBANK",
-    FINNIFTY: "NIFTY_FIN_SERVICE.NS",
-    MIDCPNIFTY: "NIFTY_MID_SELECT.NS",
-    NIFTYNXT50: "NIFTY_NEXT_50.NS",
-  };
-  if (INDEX_MAP[sym]) return INDEX_MAP[sym];
-  return `${sym}.NS`;
-}
 
 /**
  * Formats timestamps nicely for X-axis labels.
@@ -124,6 +105,13 @@ export const OptionSpotChart = React.memo(function OptionSpotChart({
     setError(null);
     try {
       const ticker = resolveYahooTicker(instrument);
+      if (!ticker) {
+        setCandles([]);
+        setHoverIdx(null);
+        setError("Spot chart is not available for MCX commodities");
+        setLoading(false);
+        return;
+      }
       const conf = INTERVAL_CONFIGS.find((c) => c.id === interval) || INTERVAL_CONFIGS[1];
       const fromDate = new Date(Date.now() - conf.days * 24 * 3600 * 1000)
         .toISOString()
@@ -578,12 +566,12 @@ export const OptionSpotChart = React.memo(function OptionSpotChart({
 
           {distToRes != null && (
             <span style={{ marginLeft: "auto", color: C.red }}>
-              Gap to Ceiling: <b>+{Math.round(distToRes)} pts</b>
+              Gap to Ceiling: <b>{distToRes >= 0 ? "+" : ""}{Math.round(distToRes)} pts</b>
             </span>
           )}
           {distToSup != null && (
             <span style={{ color: C.green }}>
-              Gap to Floor: <b>-{Math.round(distToSup)} pts</b>
+              Gap to Floor: <b>{distToSup >= 0 ? `-${Math.round(distToSup)}` : `+${Math.abs(Math.round(distToSup))}`} pts</b>
             </span>
           )}
         </div>

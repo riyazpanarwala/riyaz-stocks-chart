@@ -1,6 +1,6 @@
 // src/services/market/macroSentimentService.js
 import YahooFinance from "yahoo-finance2";
-import { NseIndia } from "stock-nse-india";
+import { NseIndia } from "../../lib/server/nseClient.js";
 import { getSectorBreadthData } from "./sectorBreadthService.js";
 
 const defaultYahooFinance = new YahooFinance({ suppressNotices: ["yahooSurvey"] });

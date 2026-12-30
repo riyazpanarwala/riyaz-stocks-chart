@@ -8,7 +8,7 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
-import { NseIndia } from "stock-nse-india";
+import { NseIndia } from "../../lib/server/nseClient.js";
 import YahooFinance from "yahoo-finance2";
 import {
   generate315NextDayOptionSignal,
