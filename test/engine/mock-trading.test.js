@@ -144,10 +144,14 @@ test("computeMockStats and Excel/CSV report builders produce valid EOD output", 
   assert.ok(xls.includes("50-64% (Moderate)"));
   assert.ok(xls.includes("65%+ (High-Conviction)"));
   assert.ok(xls.includes("Breakout &amp; Short Covering"));
+  assert.ok(xls.includes("Trail SL"));
+  assert.ok(xls.includes("Trail Step"));
+  assert.ok(xls.includes("T2 Hit"));
 
   const csv = buildCsvReport({ trades: [t1, t2] });
   assert.ok(csv.includes("NIFTY,12-DEC,24000,CE,50"));
   assert.ok(csv.includes("65%+ (High-Conviction)"));
+  assert.ok(csv.includes("T1 Hit,T2 Hit,Trail SL,Trail Step"));
   assert.ok(csv.includes("50-64% (Moderate)"));
   assert.ok(csv.includes("SENSEX,10-DEC,85100,PE,20"));
 });

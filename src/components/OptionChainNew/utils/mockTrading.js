@@ -521,6 +521,17 @@ export function evaluateMockTradeTick(
   return next;
 }
 
+export function getTrailStepLabel(trade) {
+  if (!trade) return "";
+  if (trade.t2Hit) return "T2 Open";
+  if (trade.t1Hit) return "T1 (+60%)";
+  if (trade.preT1Locked) return "Pre-T1 (+30%)";
+  if (trade.beLocked) return "BE";
+  if ((trade.slReducedStep ?? 0) === 2) return "SL -0.5R";
+  if ((trade.slReducedStep ?? 0) === 1) return "SL -0.75R";
+  return "";
+}
+
 export function getTradeLivePnl(trade, liveOptionPrice = 0) {
   if (!trade) return { pnlPts: 0, pnlRs: 0 };
   if (trade.status === "CLOSED") {
@@ -707,7 +718,7 @@ export function buildExcelXmlReport({ dateKey, trades = [], stats, livePricesByI
   const headers = [
     "#", "Symbol", "Expiry", "Strike", "Side", "Qty",
     "Entry Time", "Entry Spot", "Entry Price", "Option SL", "Target 1", "Target 2",
-    "T1 Hit", "Exit Time", "Exit Spot", "Exit Price", "Exit Reason",
+    "T1 Hit", "T2 Hit", "Trail SL", "Trail Step", "Exit Time", "Exit Spot", "Exit Price", "Exit Reason",
     "Max Price (MFE)", "Min Price (MAE)", "P&L (Pts)", "P&L (INR)",
     "Strength %", "Signal Bucket", "Trigger", "Status",
   ];
@@ -718,6 +729,7 @@ export function buildExcelXmlReport({ dateKey, trades = [], stats, livePricesByI
     const live = livePricesById[t.id] ?? 0;
     const { pnlPts, pnlRs } = getTradeLivePnl(t, live);
     const pnlStyle = pnlRs > 0 ? "Profit" : pnlRs < 0 ? "Loss" : "Default";
+    const trailLabel = getTrailStepLabel(t);
     const cells = [
       xmlCell(idx + 1, "Number"),
       xmlCell(t.symbol),
@@ -732,6 +744,9 @@ export function buildExcelXmlReport({ dateKey, trades = [], stats, livePricesByI
       xmlCell(t.optTgt1, "Number"),
       xmlCell(t.optTgt2, "Number"),
       xmlCell(t.t1Hit ? "YES" : "NO"),
+      xmlCell(t.t2Hit ? "YES" : "NO"),
+      xmlCell(t.trailingStop ?? "—", t.trailingStop != null ? "Number" : "String"),
+      xmlCell(trailLabel || "—"),
       xmlCell(t.exitTime ? formatIstTime(t.exitTime) : "—"),
       xmlCell(t.exitSpot ?? "—", t.exitSpot != null ? "Number" : "String"),
       xmlCell(t.exitPrice ?? (live > 0 ? live : "—"), (t.exitPrice ?? live) > 0 ? "Number" : "String"),
@@ -785,17 +800,19 @@ export function buildCsvReport({ trades = [], livePricesById = {} }) {
   const headers = [
     "#", "Symbol", "Expiry", "Strike", "Side", "Qty",
     "Entry Time", "Entry Spot", "Entry Price", "Option SL", "Target 1", "Target 2",
-    "T1 Hit", "Exit Time", "Exit Spot", "Exit Price", "Exit Reason",
+    "T1 Hit", "T2 Hit", "Trail SL", "Trail Step", "Exit Time", "Exit Spot", "Exit Price", "Exit Reason",
     "Max Price (MFE)", "Min Price (MAE)", "P&L (Pts)", "P&L (INR)",
     "Strength %", "Signal Bucket", "Trigger", "Status",
   ];
   const rows = trades.map((t, idx) => {
     const live = livePricesById[t.id] ?? 0;
     const { pnlPts, pnlRs } = getTradeLivePnl(t, live);
+    const trailLabel = getTrailStepLabel(t);
     return [
       idx + 1, t.symbol, t.expiry, t.strike, t.side, t.qty,
       formatIstTime(t.entryTime), t.entrySpot, t.entryPrice, t.optStop, t.optTgt1, t.optTgt2,
-      t.t1Hit ? "YES" : "NO", t.exitTime ? formatIstTime(t.exitTime) : "", t.exitSpot ?? "",
+      t.t1Hit ? "YES" : "NO", t.t2Hit ? "YES" : "NO", t.trailingStop ?? "", trailLabel,
+      t.exitTime ? formatIstTime(t.exitTime) : "", t.exitSpot ?? "",
       t.exitPrice ?? (live > 0 ? live : ""), t.exitReason ?? "OPEN",
       t.maxPrice ?? t.entryPrice, t.minPrice ?? t.entryPrice, pnlPts, pnlRs,
       t.strength ?? "", getSignalBucket(t.strength), t.triggerTitle ?? "", t.status,

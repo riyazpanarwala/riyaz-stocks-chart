@@ -6,6 +6,7 @@ import {
   formatIstTime,
   getSignalBucket,
   getTradeLivePnl,
+  getTrailStepLabel,
 } from "../utils/mockTrading.js";
 
 function triggerDownload(content, filename, mimeType) {
@@ -474,6 +475,8 @@ export function MockTradingPanel({
                   const { pnlPts, pnlRs } = getTradeLivePnl(t, live);
                   const mins = Math.max(0, Math.floor((now - t.entryTime) / 60000));
                   const pColor = pnlRs >= 0 ? C.green : C.red;
+                  const trailLabel = getTrailStepLabel(t);
+                  const activeSl = t.trailingStop != null ? t.trailingStop.toFixed(1) : t.optStop;
                   return (
                     <tr key={t.id} style={{ borderBottom: `1px solid ${C.border}55` }}>
                       <td style={{ padding: "7px 8px", color: C.muted }}>{idx + 1}</td>
@@ -489,13 +492,16 @@ export function MockTradingPanel({
                       <td style={{ padding: "7px 8px", color: C.text }}>₹{t.entryPrice.toFixed(1)}</td>
                       <td style={{ padding: "7px 8px", color: C.text }}>{live > 0 ? `₹${live.toFixed(1)}` : "—"}</td>
                       <td style={{ padding: "7px 8px", fontSize: 10 }}>
-                        <span style={{ color: C.red }}>₹{t.t1Hit || t.beLocked ? t.trailingStop : t.optStop}</span>
+                        <span style={{ color: C.red }}>₹{activeSl}</span>
                         {" / "}
                         <span style={{ color: C.green }}>₹{t.optTgt1}</span>
                         {" / "}
                         <span style={{ color: C.green }}>₹{t.optTgt2}</span>
-                        {t.t1Hit && <div style={{ fontSize: 9, color: C.yellow, fontWeight: 700 }}>T1 Hit · Profit Lock</div>}
-                        {!t.t1Hit && t.beLocked && <div style={{ fontSize: 9, color: C.yellow, fontWeight: 700 }}>BE Locked · Cost</div>}
+                        {t.trailingStop != null && (
+                          <div style={{ fontSize: 9, color: C.yellow, fontWeight: 700 }}>
+                            Trail: ₹{t.trailingStop.toFixed(1)}{trailLabel ? ` · ${trailLabel}` : ""}
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: "7px 8px", fontSize: 10 }}>
                         <span style={{ color: C.green }}>₹{(t.maxPrice ?? t.entryPrice).toFixed(1)}</span>
@@ -565,6 +571,7 @@ export function MockTradingPanel({
               <tbody>
                 {closedTrades.map((t, idx) => {
                   const pColor = t.pnlRs > 0 ? C.green : t.pnlRs < 0 ? C.red : C.muted;
+                  const trailLabel = getTrailStepLabel(t);
                   return (
                     <tr key={t.id} style={{ borderBottom: `1px solid ${C.border}55` }}>
                       <td style={{ padding: "7px 8px", color: C.muted }}>{idx + 1}</td>
@@ -588,6 +595,11 @@ export function MockTradingPanel({
                         <span style={{ color: C.green }}>₹{t.optTgt1}</span>
                         {" / "}
                         <span style={{ color: C.green }}>₹{t.optTgt2}</span>
+                        {t.trailingStop != null && (
+                          <div style={{ fontSize: 9, color: C.yellow }}>
+                            Trail: ₹{t.trailingStop.toFixed(1)}{trailLabel ? ` · ${trailLabel}` : ""}
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: "7px 8px", color: C.text }}>₹{(t.exitPrice ?? 0).toFixed(1)}</td>
                       <td style={{ padding: "7px 8px", fontSize: 10 }}>
@@ -604,7 +616,10 @@ export function MockTradingPanel({
                         </div>
                       </td>
                       <td style={{ padding: "7px 8px", fontSize: 10, color: C.yellow }}>
-                        {t.exitReason}{t.t1Hit ? " · T1✓" : ""}
+                        {t.exitReason}
+                        {t.t1Hit ? " · T1✓" : ""}
+                        {t.t2Hit ? " · T2✓" : ""}
+                        {!t.t1Hit && trailLabel ? ` · ${trailLabel}` : ""}
                       </td>
                       <td style={{ padding: "7px 8px", fontWeight: 700, color: pColor }}>
                         {t.pnlPts >= 0 ? "+" : ""}{t.pnlPts.toFixed(1)} pts ({fmtRs(t.pnlRs)})
