@@ -478,13 +478,18 @@ export function useShoonyaLiveOrder({
     return isPlausibleOptionPrice(live, livePosition.entryPrice, spot) ? live : 0;
   }, [livePosition, rows, instrument?.symbol, activeExpiry, spot]);
 
-  // Evaluate open live position tick-by-tick (T1 breakeven trail, T2 target, 40m time stop)
+  // Evaluate open live position tick-by-tick using the shared progressive trailing-stop ladder
   useEffect(() => {
     if (!livePosition || livePosition.status !== "OPEN" || !(livePositionCmp > 0)) return;
+    const signalSide = currentSignal?.selection?.side ?? null;
+    const sameDirectionSignal = Boolean(signalSide && signalSide === livePosition.side);
+    const oppositeSignal = Boolean(signalSide && signalSide !== livePosition.side);
     const { position: updated, action } = evaluateLivePositionTick(livePosition, {
       spot,
       liveOptionPrice: livePositionCmp,
       now,
+      sameDirectionSignal,
+      oppositeSignal,
     });
     if (updated !== livePosition) {
       setLivePosition(updated);
@@ -497,12 +502,12 @@ export function useShoonyaLiveOrder({
           closeLivePosition(action.reason);
         }
       } else if (action.type === "TRAIL_SL") {
-        setLastOrderMessage(`🔔 T1 Hit on ${livePosition.tsym}! Click "Trail SL to BE" to move SL to ₹${action.newStop}.`);
+        setLastOrderMessage(`🔔 ${action.label || "Trail SL"} on ${livePosition.tsym}! Move SL to ₹${action.newStop}.`);
       } else if (action.type === "EXIT") {
         setLastOrderMessage(`🔔 ${action.reason} reached on ${livePosition.tsym}! Click "Exit Now (Shoonya)" to close.`);
       }
     }
-  }, [livePosition, livePositionCmp, spot, now, autoManageExit, trailSlToBreakeven, closeLivePosition]);
+  }, [livePosition, livePositionCmp, spot, now, currentSignal, autoManageExit, trailSlToBreakeven, closeLivePosition]);
 
   return {
     livePromptEnabled,
