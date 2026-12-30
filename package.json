@@ -33,13 +33,13 @@
     "@riyazpanarwala/react-financial-charts": "^3.0.0",
     "@vercel/analytics": "^2.0.1",
     "@zero65tech/indian-stock-market": "^4.5.3",
-    "axios": "^1.21.1",
+    "axios": "^1.23.0",
     "classnames": "^2.5.1",
     "d3-format": "^3.1.3",
     "d3-time-format": "^4.1.1",
     "file-saver": "^2.0.5",
     "framer-motion": "^14.14.0",
-    "next": "^16.4.6",
+    "next": "^16.5.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-full-screen": "^1.1.1",
@@ -47,15 +47,15 @@
     "react-papaparse": "^4.4.0",
     "react-select": "^5.10.2",
     "react-window": "^1.8.11",
-    "recharts": "^3.11.0",
-    "sass": "^1.108.2",
+    "recharts": "^3.11.3",
+    "sass": "^1.109.0",
     "stock-nse-india": "^1.4.0",
     "technicalindicators": "^3.1.0",
-    "yahoo-finance2": "^4.0.6"
+    "yahoo-finance2": "^4.1.0"
   },
   "devDependencies": {
     "eslint": "^9.39.5",
-    "eslint-config-next": "^16.4.6"
+    "eslint-config-next": "^16.5.3"
   },
   "engines": {
     "node": "24.11.1",
