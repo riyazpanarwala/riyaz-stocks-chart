@@ -15,7 +15,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import YahooFinance from "yahoo-finance2";
-import { NseIndia } from "stock-nse-india";
+import { NseIndia } from "../src/lib/server/nseClient.js";
 import { ema } from "../src/engine/indicators/ema.js";
 import { rsi } from "../src/engine/indicators/rsi.js";
 import { calculateTransactionCosts, applySlippage } from "../src/engine/backtest/costs.js";

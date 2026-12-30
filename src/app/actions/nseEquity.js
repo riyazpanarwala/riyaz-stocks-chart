@@ -1,6 +1,6 @@
 "use server";
 
-import { NseIndia } from "stock-nse-india";
+import { NseIndia } from "../../lib/server/nseClient.js";
 
 const nseIndia = new NseIndia();
 
@@ -58,12 +58,11 @@ export async function getNseEquityAction({
     } else if (apiName === "F&O") {
       data = await nseIndia.getIndexOptionChain(symbol);
     } else if (apiName === "indexHistoric") {
-      const range = { start: fromDate, end: toDate };
-      data = await nseIndia.getIndexHistoricalData(symbol, range);
+      return { error: "indexHistoric is not supported by the direct NSE client." };
     } else if (apiName === "optionChain") {
       data = await nseIndia.getEquityOptionChain(symbol);
     } else if (apiName === "indicators") {
-      data = await nseIndia.getTechnicalIndicators(symbol);
+      return { error: "indicators is not supported by the direct NSE client." };
     }
 
     return data ?? {};

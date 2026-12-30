@@ -1,7 +1,7 @@
 // scripts/scanNifty500WeeklyRsi.mjs
 import fs from "node:fs/promises";
 import path from "node:path";
-import { NseIndia } from "stock-nse-india";
+import { NseIndia } from "../src/lib/server/nseClient.js";
 import { getShoonyaCandlesAction } from "../src/app/actions/shoonyaCandles.js";
 import { resolveUniverseInstrument } from "../src/engine/config/stocksUniverse.js";
 import { rsi } from "../src/engine/indicators/rsi.js";
@@ -126,7 +126,7 @@ function parseCsvLine(line) {
 
 /**
  * Fetches Nifty 500 equity symbols from Nifty Indices official CSV,
- * falling back to stock-nse-india if needed.
+ * falling back to the internal NSE client if needed.
  */
 async function fetchNifty500Symbols() {
   try {

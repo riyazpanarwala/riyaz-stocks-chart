@@ -20,7 +20,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { NseIndia } from "stock-nse-india";
+import { NseIndia } from "../src/lib/server/nseClient.js";
 import { getShoonyaCandlesAction } from "../src/app/actions/shoonyaCandles.js";
 import { resolveUniverseInstrument } from "../src/engine/config/stocksUniverse.js";
 import { sendTelegramMessage } from "../src/services/notification/telegramNotifier.js";
