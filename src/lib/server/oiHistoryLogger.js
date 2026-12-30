@@ -122,16 +122,23 @@ export async function appendOiSnapshot(
     force = false,
   } = {},
 ) {
+  let key = null;
+  let prevTs = 0;
+  let reserved = false;
   try {
     if (!symbol || !Array.isArray(rows) || rows.length === 0) return { written: false, reason: "empty" };
     if (!force && !isIstEquitySession(now)) return { written: false, reason: "outside_session" };
 
     const cleanSymbol = sanitizeSegment(symbol);
-    const key = `${cleanSymbol}|${expiry || "CURRENT"}`;
-    const lastTs = lastWriteByKey.get(key) ?? 0;
-    if (!force && throttleMs > 0 && now - lastTs < throttleMs) {
+    key = `${cleanSymbol}|${expiry || "CURRENT"}`;
+    prevTs = lastWriteByKey.get(key) ?? 0;
+    if (!force && throttleMs > 0 && now - prevTs < throttleMs) {
       return { written: false, reason: "throttled" };
     }
+
+    // Reserve throttle slot before awaiting I/O so concurrent calls cannot double-write
+    lastWriteByKey.set(key, now);
+    reserved = true;
 
     const record = buildCompactOiSnapshot({ symbol: cleanSymbol, expiry, source, timestamp, spot, rows });
     const dayStr = IST_DAY_FMT.format(now);
@@ -140,10 +147,13 @@ export async function appendOiSnapshot(
 
     await mkdir(dirPath, { recursive: true });
     await appendFile(filePath, `${JSON.stringify(record)}\n`, "utf8");
-    lastWriteByKey.set(key, now);
 
     return { written: true, filePath, record };
   } catch (err) {
+    if (reserved && key) {
+      if (prevTs > 0) lastWriteByKey.set(key, prevTs);
+      else lastWriteByKey.delete(key);
+    }
     console.warn("[oiHistoryLogger] Failed to append snapshot:", err.message);
     return { written: false, reason: "error", error: err.message };
   }

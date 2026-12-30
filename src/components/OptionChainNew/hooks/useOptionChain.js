@@ -73,6 +73,7 @@ export function useOptionChain(instrument, selectedExpiry = null) {
   const snapshotHistoryRef = useRef([]);
   const lastSampleAtRef = useRef(0);
   const lastRestSyncAtRef = useRef(0);
+  const lastOiLogAtRef = useRef(0);
 
   const dataSource = rawData?.source || "nse";
   const isShoonya = dataSource === "shoonya";
@@ -86,6 +87,7 @@ export function useOptionChain(instrument, selectedExpiry = null) {
       snapshotHistoryRef.current = [];
       lastSampleAtRef.current = 0;
       lastRestSyncAtRef.current = 0;
+      lastOiLogAtRef.current = 0;
       setRawData(null);
       setPrevRawData(null);
       closedFetchDone.current = false;
@@ -313,9 +315,29 @@ export function useOptionChain(instrument, selectedExpiry = null) {
       // If running on NSE fallback (or Shoonya WS is disconnected), poll via REFRESH_MS
       const isShoonyaWsLive = isShoonya && isWsConnected;
       if (isShoonyaWsLive) {
-        if (checkMarketOpen(isCommodity) && Date.now() - lastRestSyncAtRef.current >= 90_000) {
-          const cur = rawDataRef.current;
-          const curRows = cur?.fullData || cur?.displayData || [];
+        const nowMs = Date.now();
+        const cur = rawDataRef.current;
+        const curRows = cur?.fullData || cur?.displayData || [];
+        const marketOpen = checkMarketOpen(isCommodity);
+
+        // Persist 1-minute live WebSocket snapshots to data/oi-logs via /api/oi-log
+        if (marketOpen && curRows.length > 0 && instrument?.symbol && nowMs - lastOiLogAtRef.current >= 60_000) {
+          lastOiLogAtRef.current = nowMs;
+          fetch("/api/oi-log", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              symbol: instrument.symbol,
+              expiry: cur.expiry || "",
+              source: "shoonya-ws",
+              timestamp: cur.timestamp || new Date(nowMs).toISOString(),
+              spot: cur.underlyingValue || 0,
+              rows: curRows,
+            }),
+          }).catch(() => {});
+        }
+
+        if (marketOpen && nowMs - lastRestSyncAtRef.current >= 90_000) {
           const spot = cur?.underlyingValue || 0;
           const atmRow = curRows.length && spot > 0
             ? curRows.reduce((best, r) =>

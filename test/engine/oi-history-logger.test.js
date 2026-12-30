@@ -75,3 +75,29 @@ test("appendOiSnapshot writes JSONL during market hours, throttles duplicates, a
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("appendOiSnapshot deduplicates concurrent writes within the throttle window", async () => {
+  resetOiLoggerThrottle();
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "oi-log-race-"));
+  try {
+    const [a, b] = await Promise.all([
+      appendOiSnapshot(
+        { symbol: "SENSEX", expiry: "31-DEC-2026", spot: 82860, rows: sampleRows },
+        { baseDir: tmpDir, now: MARKET_OPEN_NOW },
+      ),
+      appendOiSnapshot(
+        { symbol: "SENSEX", expiry: "31-DEC-2026", spot: 82861, rows: sampleRows },
+        { baseDir: tmpDir, now: MARKET_OPEN_NOW + 25 },
+      ),
+    ]);
+
+    const writtenCount = [a, b].filter((r) => r.written).length;
+    assert.equal(writtenCount, 1);
+
+    const filePath = a.filePath || b.filePath;
+    const lines = (await fs.readFile(filePath, "utf8")).trim().split("\n");
+    assert.equal(lines.length, 1);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
