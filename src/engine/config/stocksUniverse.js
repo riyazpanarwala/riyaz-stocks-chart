@@ -63,9 +63,9 @@ export function getUniverse(options = {}) {
 
   // 1. Try loading from compiled data/instruments.json snapshot
   const snapshotPath = options.snapshotPath || path.join(process.cwd(), "data", "instruments.json");
-  if (fs.existsSync(snapshotPath)) {
+  if (fs.existsSync(/*turbopackIgnore: true*/ snapshotPath)) {
     try {
-      const data = JSON.parse(fs.readFileSync(snapshotPath, "utf8"));
+      const data = JSON.parse(fs.readFileSync(/*turbopackIgnore: true*/ snapshotPath, "utf8"));
       if (data && Array.isArray(data.instruments)) {
         const nseBySymbol = new Map();
         const bseByCode = new Map();
