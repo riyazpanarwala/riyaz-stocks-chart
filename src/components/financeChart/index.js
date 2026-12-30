@@ -1,5 +1,5 @@
 "use client";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import { format } from "d3-format";
 import { timeFormat } from "d3-time-format";
 import { withDeviceRatio, withSize } from "@riyazpanarwala/utils";
@@ -53,6 +53,8 @@ import IndicatorChart from "./IndicatorChart";
 import STOChart from "./STOChart";
 import BolingerChart from "./BolingerChart";
 import VWAPChart from "./VWAPChart";
+import KeyLevelsChart from "./KeyLevelsChart";
+import { calculateKeyLevels } from "../../engine/indicators/keyLevels";
 import MACrossOverChart from "./MACrossOverChart";
 import CorporateEventsChart from "./CorporateEventsChart";
 import LateSessionDots from "./LateSessionDots";
@@ -105,6 +107,7 @@ const FinanceChart = ({
   showEma9And20 = false,
   showEma50And200 = false,
   showVwap = false,
+  showKeyLevels = false,
   positionName,
   shapeName,
   isAngleEnabled,
@@ -123,6 +126,10 @@ const FinanceChart = ({
   const trendLineRef = useRef(trendLines);
   const textListRef = useRef(textList);
   const DARK = useThemeColors();
+  const keyLevels = useMemo(
+    () => (showKeyLevels ? calculateKeyLevels(initialData) : null),
+    [showKeyLevels, initialData],
+  );
   const {
     calculatedData, ema12, ema26, rsiCalculator, rsiYAccessor,
     angles, macdCalculator, sma20, sma50, sma200, bb, ema5, ema8, ema13, ma1, ma2,
@@ -594,6 +601,18 @@ const FinanceChart = ({
         ) : ""}
 
         {indicatorName === "supertrend" ? <SuperTrendChart /> : ""}
+        {showKeyLevels && keyLevels && (
+          <KeyLevelsChart
+            levels={keyLevels}
+            tooltipOffset={
+              32 +
+              (isIntraday ? 16 : 0) +
+              (showEma9And20 ? 32 : 0) +
+              (showEma50And200 ? 32 : 0) +
+              ((showVwap || indicatorName.startsWith("vwap")) ? 16 : 0)
+            }
+          />
+        )}
         {indicatorName.startsWith("vwap") ? (
           <VWAPChart bands={indicatorName === "vwap-2sd" ? 2 : indicatorName === "vwap-1sd" ? 1 : 0} />
         ) : showVwap ? (

@@ -29,6 +29,7 @@ const Sidebar = ({
   showEma9And20,
   showEma50And200,
   showVwap,
+  showKeyLevels,
   handleIndicatorClick,
   positionName,
   handlePositionClick,
@@ -86,6 +87,7 @@ const Sidebar = ({
     ...(vwapAvailable ? [
       { id: "vwap", name: "VWAP", isActive: showVwap },
     ] : []),
+    { id: "key-levels", name: "Key Levels (PDH/PDL/P)", isActive: showKeyLevels },
   ];
 
   const indicatorArr = [
