@@ -13,7 +13,8 @@ A modern, high-performance Indian Stock Market (NSE & BSE) technical analysis, c
   - Momentum & Oscillators: RSI(14), MACD(12,26,9), Stochastic(20,3), CCI(20), Williams %R(14), ROC(20, 125).
   - Volatility & Trend Strength: Bollinger Bands(20,2), ADX/DMI (+DI, -DI), ATR & ATR SMA.
 - **🔍 Pattern Recognition & Breakouts**: Automatic chart pattern detection, trendline breakouts, and custom annotations.
-- **⛓️ Interactive Option Chain**: Option chain dashboard for NSE indices (NIFTY, BANKNIFTY, FINNIFTY) and stock options with Open Interest (OI) analysis, side-aware strike buildup, support/resistance zones, and a Max Pain/PCR trend tracker. Includes Black-Scholes Delta, Gamma, Vega, daily Theta in points and rupees per lot, and an ATM straddle premium/expected-move band.
+- **⛓️ Interactive Option Chain**: Option chain dashboard for NSE indices (NIFTY, BANKNIFTY, FINNIFTY), BSE indices (SENSEX, BANKEX), MCX commodities, and stock options with Open Interest (OI) analysis, side-aware strike buildup, support/resistance zones, Max Pain/PCR trend tracker, Payoff Builder, and a localhost Mock Trading ledger. Includes Black-Scholes Delta, Gamma, Vega, daily Theta in points and rupees per lot, and an ATM straddle premium/expected-move band. Uses Shoonya live API/WebSocket when configured and gracefully falls back to the internal NSE client (30s polling) otherwise.
+- **📡 Shoonya API & Live WebSocket (Optional)**: Server-isolated Shoonya NorenWClientAPI & WebSocket integration (`src/lib/server/shoonyaStreamManager.js`) powering real-time SSE option-chain ticks, option premium candlestick charts, live candles, 1-click OAuth login/renewal, and live order controls. Completely optional — when credentials are unset (e.g., on Vercel), no outbound calls are made to Shoonya and charts/option chains fall back automatically.
 - **🕒 NIFTY Next-Day Option Signals**: NIFTY-only next-day panel in `/optionchain`, a deterministic signal engine with NO TRADE/data-unavailable guards, a 3:15 PM IST CLI scheduler, optional Telegram alerts, and an options backtest workflow.
 - **🗺️ NSE Sector Heatmap & Market Breadth Dashboard (`/heatmap`)**: Real-time sectoral performance treemap/grid covering 12 major NSE sectors (Bank, IT, Auto, Pharma, FMCG, Metal, etc.) with constituent drilldowns, live Advance/Decline (A/D) ratios, 50/200 DMA trend health gauges, and 52-week High/Low balance meters. Built with 100% deterministic market data and zero AI dependency.
 - **🌐 Market Sentiment & Macro Indicators (`/sentiment`)**: Real-time macro sentiment dashboard featuring official daily NSE FII/DII cash market investments (Buy, Sell, Net in ₹ Cr), India VIX Volatility & Risk Regime meter with actionable playbooks for equity and options traders, multi-index breadth distribution (NIFTY 50, 500, Midcap 100), and historical P/E valuation multiples.
@@ -23,7 +24,7 @@ A modern, high-performance Indian Stock Market (NSE & BSE) technical analysis, c
 - **🏢 Fundamentals & Financial Analysis**: Detailed financial statements (P&L, Balance Sheet, Cash Flow), ratios, and valuation data via Yahoo Finance & NSE APIs.
 - **🧮 Trading Utilities & Calculators**: Long/Short position size calculator, risk-reward manager, and angle calculation tools.
 - **🌐 TradingView & Forex Views**: Embedded TradingView widgets for global market data and Forex pairs.
-- **🔄 Dynamic Market Universe & Instruments API**: Automatically synchronizes all active NSE & BSE equities, ETFs, F&O contracts, lot sizes, and indices via Upstox's official daily master contract CDN feed with 24-hour server caching and a local snapshot fallback.
+- **🔄 Dynamic Market Universe & Instruments API**: Automatically synchronizes active NSE & BSE equities (filtering out non-equity NCDs/bonds/CP/G-Secs via `INE...01...`), ETFs (including Gold & Silver ETFs), F&O contracts, lot sizes, domestic indices, and global indices via Upstox's official daily master contract CDN feed with 24-hour server caching and a local snapshot fallback.
 - **🎨 Modern Dark/Light Theme**: Built with Sass modules, Framer Motion animations, dynamic drop-downs, and virtualized tables for fast rendering.
 
 ---
@@ -35,7 +36,7 @@ A modern, high-performance Indian Stock Market (NSE & BSE) technical analysis, c
 | **Framework & UI** | Next.js 16 (App Router), React 19, Framer Motion, React Icons, React Select, React Window |
 | **Charting Engine** | `@riyazpanarwala/react-financial-charts`, Recharts, D3 Format (`d3-format`, `d3-time-format`) |
 | **Styling** | Sass (`.module.scss`, `.scss`), ThemeProvider (Dark/Light mode) |
-| **Data APIs & Services** | Upstox Market Data CDN, `yahoo-finance2`, Internal NSE client (`axios`), `@zero65tech/indian-stock-market`, Axios, Next.js API Routes |
+| **Data APIs & Services** | Shoonya API & WebSocket (optional), Upstox Market Data CDN, `yahoo-finance2`, Internal NSE client (`axios` against `nseindia.in`), `@zero65tech/indian-stock-market`, Axios, Next.js API Routes |
 | **Instruments Pipeline** | Upstox Daily Master Contract Feeds (`NSE.json.gz`, `BSE.json.gz`), Next.js 24h ISR Caching |
 | **AI** | Google Gen AI SDK (`@google/genai`), authenticated Server Actions, quantitative briefing fallback |
 | **Analysis & Tests** | `technicalindicators`, custom strategy/backtest engines, Node.js test runner, ESLint |
@@ -80,6 +81,9 @@ Copy `.env.example` to `.env` and configure the features you use:
 | `UPSTOX_ACCESS_TOKEN` | Token used by the engine's Upstox API adapter when downloading candle data. |
 | `UPSTOX_REQUESTS_PER_SECOND`, `UPSTOX_MAX_RETRIES` | Optional engine request tuning; defaults are `10` and `4`. |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | Optional destination credentials for next-day signal alerts. |
+| `SHOONYA_UID`, `SHOONYA_ACCESS_TOKEN` | Optional Shoonya API/WebSocket credentials for live option-chain streaming, option premium charts, live candles, and orders. Leave unset in production to use automatic NSE/Upstox/Yahoo fallbacks. |
+| `SHOONYA_CLIENT_ID`, `SHOONYA_SECRET_CODE` | Optional Shoonya OAuth credentials for 1-click daily token login/renewal in local development. |
+| `AUTH_USER`, `AUTH_PASSWORD`, `PROTECT_ALL_ROUTES` | Optional proxy protection settings (`src/proxy.js`). Read-only Shoonya status/fallback endpoints short-circuit automatically when Shoonya is unconfigured so public pages do not trigger browser Basic Auth popups. |
 
 The Upstox and Telegram variables are optional additions to `.env.example`. Next.js loads environment files; only CLI commands that explicitly use `--env-file` or `--env-file-if-exists` load `.env` automatically. For other CLI commands, export variables in the shell or invoke Node with `--env-file=.env`.
 
@@ -105,6 +109,10 @@ In the project directory, you can run:
 | `npm run stockAnalysis` | Runs the node script to analyze watchlist equities and export indicator summaries. |
 | `npm run analyze -- [SYMBOL] [--holding] [--bse] [--timeframe=1d]` | Same analyzer as `stockAnalysis`; omitting the symbol runs the default watchlist and exports JSON. |
 | `npm run scan -- [TCS,INFY]` | Scans the default or supplied comma-separated watchlist for BUY/EXIT setups. |
+| `npm run scan:breakouts` | Scans watchlist stocks for breakout and volatility-squeeze setups. |
+| `npm run scan:btst` | Runs the Nifty 500 BTST momentum scanner. |
+| `npm run scan:weekly-rsi` | Runs the Nifty 500 weekly RSI scanner. |
+| `npm run scan:ema-range` | Runs the Nifty Total Market EMA 50/200 & 7-day range scanner. |
 | `npm run fetchData -- <SYMBOL_OR_KEY> <fromDate> <toDate> [timeframe]` | Downloads candle datasets into `data/`. |
 | `npm run signal -- <dataset.json> [--holding]` | Generates a strategy signal from a saved dataset. |
 | `npm run backtest -- <dataset.json> [output.json]` | Runs the strategy backtest; default output is `data/backtest-result.json`. |
@@ -129,8 +137,8 @@ riyaz-stocks-chart/
 ├── scripts/                # Analysis, backtest, and trading pipeline scripts
 ├── src/
 │   ├── app/                # Next.js App Router pages and API routes
-│   │   ├── api/            # Instruments, heatmap, and sentiment endpoints
-│   │   ├── actions/        # Finance, AI, access control, and signal Server Actions
+│   │   ├── api/            # Instruments, heatmap, sentiment, btst-scan, oi-log, option-premium, shoonya-* endpoints
+│   │   ├── actions/        # Finance, AI, access control, NSE equity, Shoonya candles, and signal Server Actions
 │   │   ├── briefing/       # Protected daily market briefing
 │   │   ├── screener/       # Protected watchlist scanner
 │   │   ├── heatmap/        # Sector performance and market breadth
@@ -154,7 +162,8 @@ riyaz-stocks-chart/
 │   │   └── utils/          # Watchlists & stock helpers
 │   ├── engine/             # Data adapters, indicators, signals, risk, backtests
 │   ├── services/           # Finance, AI, market data, Telegram services
-│   └── lib/                # Shared helpers and instrument snapshot/cache
+│   ├── proxy.js            # Auth guard for Shoonya/protected routes (auto short-circuits unconfigured read-only fallbacks)
+│   └── lib/                # Shared helpers, instrument snapshot/cache, NSE client, Shoonya auth/stream manager, OI logger
 ├── test/engine/            # Automated regression suites
 ├── .env.example            # AI and access-control configuration template
 └── package.json            # Project dependencies and scripts
@@ -176,6 +185,16 @@ npm run start
 
 The Next.js application can be hosted on **Vercel** or a Node.js hosting environment. Configure the required environment variables on the host.
 
+### Running Without Shoonya (Vercel / Production)
+
+No `SHOONYA_*` environment variables are required in production:
+- Every outbound call to `api.shoonya.com` / `wss://api.shoonya.com` checks credentials first and returns early before hitting the network.
+- `src/proxy.js` short-circuits unconfigured `GET /api/shoonya-chain`, `/api/shoonya-auth`, and `/api/shoonya-ws` requests with HTTP `200` fallback/unconfigured payloads, and never sends `WWW-Authenticate: Basic` on `/api/*` `401` responses — preventing browser Sign-in popups.
+- `/optionchain` automatically falls back to the internal NSE client (`https://www.nseindia.in`) with 30s polling while the market is open (and a single fetch when closed).
+- Home/stock charts automatically fall back to Upstox / Yahoo Finance.
+- Live OI snapshot logging (`data/oi-logs/<SYMBOL>/<YYYY-MM-DD>.jsonl`) only runs when Shoonya is live, so no files are written on NSE fallback or Vercel.
+- Shoonya-only features (Option Premium Chart, live order placement, SSE WebSocket stream) stay cleanly disabled when credentials are unset.
+
 `npm run schedule:315` is a separate, long-running Node process: keep it running on a persistent worker/host. Starting the web app does not start this scheduler. It skips weekends and holidays according to the repository's market calendar, saves JSON/Markdown reports under `reports/next-day-signals/`, and attempts Telegram delivery when credentials are configured. The browser signal panel does not send alerts or save reports.
 
 The options backtest labels runs based on underlying OHLC as a price proxy; those results do not represent historical option-premium fills. Synthetic input is available only with `--synthetic`.
@@ -190,7 +209,7 @@ The application builds its searchable market universe from Upstox NSE/BSE instru
    - Master contract files are fetched directly from Upstox's high-speed CDN:
      - `https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz`
      - `https://assets.upstox.com/market-quote/instruments/exchange/BSE.json.gz`
-   - Covers active NSE equities, BSE equities, ETFs, F&O market lots/freeze quantities, and major index benchmarks.
+   - Covers active NSE equities, valid BSE-only equities (strictly filtered to `INE...01...` to exclude NCDs, bonds, commercial paper, and G-Secs), ETFs (including Gold & Silver ETFs), F&O market lots/freeze quantities, domestic indices, and global index benchmarks.
 
 2. **Server-Side ISR Caching (`/api/instruments`)**:
    - The Next.js Route Handler (`src/app/api/instruments/route.js`) caches compiled instruments for 24 hours (`revalidate = 86400`).

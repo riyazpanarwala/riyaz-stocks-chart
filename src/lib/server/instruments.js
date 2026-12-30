@@ -149,15 +149,15 @@ function buildMergedInstruments(nseInstruments, bseInstruments) {
     }
   });
 
-  // Process BSE Equities not in NSE
+  // Process BSE Equities not in NSE (keep only equity shares: INE...01..., exclude NCDs/bonds/CP/G-Secs)
   bseInstruments.forEach((item) => {
+    const isin = typeof item.isin === "string" ? item.isin.trim() : "";
+    const isEquityIsin = isin.startsWith("INE") && isin.slice(7, 9) === "01";
     if (
       item.segment === "BSE_EQ" &&
-      item.isin &&
       item.exchange_token &&
-      !item.isin.startsWith("INF")
+      isEquityIsin
     ) {
-      const isin = item.isin.trim();
       if (!nseIsinSet.has(isin)) {
         const rawCode = String(item.exchange_token).trim();
         const code = (isin === "INE721I01024" && rawCode.startsWith("20000")) ? "544937" : rawCode;

@@ -42,7 +42,13 @@ export default function BtstAutoScheduler() {
       try {
         const res = await fetch("/api/btst-scan", { method: "POST" });
         const data = await res.json().catch(() => null);
-        if (data?.started || data?.alreadyRanToday || data?.alreadyRunning) {
+        if (
+          res.status === 503 ||
+          data?.started ||
+          data?.alreadyRanToday ||
+          data?.alreadyRunning ||
+          data?.skipped
+        ) {
           try {
             window.localStorage.setItem(STORAGE_KEY, dateKey);
           } catch {

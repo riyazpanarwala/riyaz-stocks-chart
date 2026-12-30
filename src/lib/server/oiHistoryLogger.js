@@ -142,7 +142,7 @@ export async function appendOiSnapshot(
 
     const record = buildCompactOiSnapshot({ symbol: cleanSymbol, expiry, source, timestamp, spot, rows });
     const dayStr = IST_DAY_FMT.format(now);
-    const dirPath = path.join(baseDir, cleanSymbol);
+    const dirPath = path.join(/*turbopackIgnore: true*/ baseDir, cleanSymbol);
     const filePath = path.join(dirPath, `${dayStr}.jsonl`);
 
     await mkdir(dirPath, { recursive: true });
