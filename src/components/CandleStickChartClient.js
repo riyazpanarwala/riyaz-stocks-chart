@@ -30,6 +30,9 @@ import ChartActionMenu from "./ChartActionMenu.js";
 import TrendlyneChecklist from "./Trendlyne/TrendlyneChecklist.jsx";
 import StockSignalModal from "./StockSignalModal";
 import CorporateEventsModal from "./CorporateEventsModal.jsx";
+import { getUpstoxCandlesAction } from "../app/actions/upstox.js";
+import { createDateWindows } from "../engine/data/dateWindows.js";
+import { calculateLateSessionMoves } from "../engine/indicators/lateSessionMove.js";
 
 
 /** Render the stock chart controls and keep selected indicators valid for the active instrument and interval. */
@@ -51,6 +54,8 @@ const CandleStickChart = () => {
   const [selectedCorporateEvent, setSelectedCorporateEvent] = useState(null);
   const [showCorporateEvents, setShowCorporateEvents] = useState(true);
   const [isSidebarOpen, setSidebarOpen] = useState(true);
+  const [lateSessionMoves, setLateSessionMoves] = useState({});
+  const [lateSessionError, setLateSessionError] = useState("");
 
   const {
     intervalObj,
@@ -73,6 +78,163 @@ const CandleStickChart = () => {
 
   const vwapAvailable = (intervalObj.apiUnit === "minutes" || intervalObj.apiUnit === "hours") &&
     !companyObj?.nseIndex && !companyObj?.bseIndex;
+
+  const dailyChart = intervalObj.value === "1d" && intradayObj.value !== "intraday";
+  const segment = indexObj?.value;
+  const upstoxKey = ["NSE_EQ", "BSE_EQ", "NSE_INDEX", "BSE_INDEX"].includes(segment) && companyObj?.value
+    ? `${segment}|${companyObj.value}` : "";
+  const earliestChartDate = typeof candleData?.[0]?.date === "string"
+    ? candleData[0].date.slice(0, 10) : "";
+  const latestChartDate = typeof candleData?.at(-1)?.date === "string"
+    ? candleData.at(-1).date.slice(0, 10) : "";
+
+  useEffect(() => {
+    if (!dailyChart && indicatorName === "late-session") setIndicatorName("rsi");
+  }, [dailyChart, indicatorName]);
+
+  useEffect(() => {
+    if (!dailyChart || indicatorName !== "late-session") return;
+    let active = true;
+    setLateSessionMoves({});
+    setLateSessionError("");
+    if (!upstoxKey) {
+      setLateSessionError("3 PM–close indicator is unavailable for this instrument.");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(latestChartDate)) return;
+
+    const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+    const isTodayInChart = latestChartDate === today;
+    const maxLookbackMs = Date.parse(`${latestChartDate}T00:00:00.000Z`) - 364 * 86_400_000;
+    const maxLookbackDate = new Date(maxLookbackMs).toISOString().slice(0, 10);
+    const rangeStart = /^\d{4}-\d{2}-\d{2}$/.test(earliestChartDate) && earliestChartDate > maxLookbackDate
+      ? earliestChartDate
+      : maxLookbackDate;
+    const historicalEnd = isTodayInChart
+      ? new Date(Date.parse(`${today}T00:00:00.000Z`) - 86_400_000).toISOString().slice(0, 10)
+      : latestChartDate;
+
+    const unpack = (response) =>
+      (response?.data?.candles || []).map((bar) => ({ date: bar[0], open: bar[1], close: bar[4] }));
+
+    const noDataMessage = "3 PM–close indicator has no complete price data for this range.";
+
+    const loadToday = async () => {
+      if (!isTodayInChart || Date.now() < Date.parse(`${today}T15:30:00+05:30`)) return;
+      try {
+        const [intraday, daily] = await Promise.all([
+          getUpstoxCandlesAction({ type: "intraday", instrumentKey: upstoxKey, interval: "minutes", apiInterval: 15 }),
+          getUpstoxCandlesAction({ type: "intraday", instrumentKey: upstoxKey, interval: "days", apiInterval: 1 }),
+        ]);
+        if (!active || intraday?.error || daily?.error) return;
+        const todayMoves = calculateLateSessionMoves(unpack(intraday), unpack(daily), today);
+        if (todayMoves[today]) {
+          setLateSessionMoves((prev) => ({ ...prev, ...todayMoves }));
+          setLateSessionError((prev) => (prev === noDataMessage ? "" : prev));
+        }
+      } catch {
+        // Ignore transient intraday refresh failures; historical dots remain visible.
+      }
+    };
+
+    const loadHistory = async () => {
+      const windows = rangeStart <= historicalEnd
+        ? createDateWindows(rangeStart, historicalEnd, 30)
+        : [];
+      setLateSessionError(windows.length ? "Loading 3 PM–close history..." : "");
+      try {
+        const dailyReq = windows.length
+          ? getUpstoxCandlesAction({
+            type: "historical",
+            instrumentKey: upstoxKey,
+            interval: "days",
+            apiInterval: 1,
+            fromDate: rangeStart,
+            toDate: historicalEnd,
+          })
+          : Promise.resolve({ data: { candles: [] } });
+
+        const todayReady = isTodayInChart && Date.now() >= Date.parse(`${today}T15:30:00+05:30`);
+        const todayReq = todayReady
+          ? Promise.all([
+            getUpstoxCandlesAction({ type: "intraday", instrumentKey: upstoxKey, interval: "minutes", apiInterval: 15 }),
+            getUpstoxCandlesAction({ type: "intraday", instrumentKey: upstoxKey, interval: "days", apiInterval: 1 }),
+          ])
+          : Promise.resolve(null);
+
+        const minuteCandles = [];
+        let failedWindows = 0;
+        const batchSize = 3;
+        for (let i = 0; i < windows.length; i += batchSize) {
+          if (!active) return;
+          const batch = windows.slice(i, i + batchSize);
+          const responses = await Promise.all(
+            batch.map(({ fromDate, toDate }) =>
+              getUpstoxCandlesAction({
+                type: "historical",
+                instrumentKey: upstoxKey,
+                interval: "minutes",
+                apiInterval: 15,
+                fromDate,
+                toDate,
+              })
+            )
+          );
+          for (const res of responses) {
+            if (res?.error) failedWindows += 1;
+            else minuteCandles.push(...unpack(res));
+          }
+        }
+
+        const [dailyRes, todayRes] = await Promise.all([dailyReq, todayReq]);
+        if (!active) return;
+
+        const dailyCandles = dailyRes?.error ? [] : unpack(dailyRes);
+        if (todayRes) {
+          const [todayIntraday, todayDaily] = todayRes;
+          if (!todayIntraday?.error) minuteCandles.push(...unpack(todayIntraday));
+          if (!todayDaily?.error) dailyCandles.push(...unpack(todayDaily));
+        }
+
+        if (dailyRes?.error && !todayRes) {
+          setLateSessionError("Could not load daily closing prices from Upstox.");
+          return;
+        }
+        if (windows.length && failedWindows === windows.length && !todayRes) {
+          setLateSessionError("Could not load 3 PM opening prices from Upstox.");
+          return;
+        }
+
+        const moves = calculateLateSessionMoves(minuteCandles, dailyCandles);
+        setLateSessionMoves((prev) =>
+          moves[today] || !prev[today] ? moves : { ...moves, [today]: prev[today] }
+        );
+
+        const moveCount = Object.keys(moves).length;
+        if (dailyRes?.error) {
+          setLateSessionError("Could not load historical daily closing prices from Upstox.");
+        } else if (failedWindows > 0) {
+          setLateSessionError(`Loaded partial 3 PM–close history (${failedWindows}/${windows.length} windows failed).`);
+        } else if (!moveCount) {
+          setLateSessionError(noDataMessage);
+        } else {
+          setLateSessionError("");
+        }
+      } catch {
+        if (active) setLateSessionError("Could not load 3 PM–close data from Upstox.");
+      }
+    };
+
+    loadHistory();
+    const timer = window.setInterval(() => {
+      const ist = new Date(Date.now() + 330 * 60000);
+      const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+      if (isTodayInChart && ist.getUTCDay() >= 1 && ist.getUTCDay() <= 5 && minutes >= 930 && minutes <= 945) {
+        loadToday();
+      }
+    }, 60000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [dailyChart, indicatorName, upstoxKey, earliestChartDate, latestChartDate]);
 
   useEffect(() => {
     if (!vwapAvailable && indicatorName.startsWith("vwap")) setIndicatorName("rsi");
@@ -296,6 +458,7 @@ const CandleStickChart = () => {
           handleWatchListClick={handleWatchListClick}
           companyObj={companyObj}
           vwapAvailable={vwapAvailable}
+          dailyChart={dailyChart}
           isOpen={isSidebarOpen}
           onToggle={setSidebarOpen}
         />
@@ -481,6 +644,7 @@ const CandleStickChart = () => {
                     measurementEnable={measurementEnable}
                     textEnable={textEnable}
                     indicatorName={indicatorName}
+                    lateSessionMoves={lateSessionMoves}
                     showEma9And20={showEma9And20}
                     positionName={positionName}
                     shapeName={shapeName}
@@ -494,6 +658,9 @@ const CandleStickChart = () => {
                     }}
                   />
                 </div>
+                {dailyChart && indicatorName === "late-session" && lateSessionError && (
+                  <p role="status">{lateSessionError}</p>
+                )}
               </FullScreen>
             ) : (
               /* Show SEO intro while chart data is loading */

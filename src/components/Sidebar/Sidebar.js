@@ -39,6 +39,7 @@ const Sidebar = ({
   handleWatchListClick,
   companyObj,
   vwapAvailable,
+  dailyChart,
   isOpen,
   onToggle,
 }) => {
@@ -74,6 +75,7 @@ const Sidebar = ({
   };
 
   const indicatorArr = [
+    ...(dailyChart ? [{ id: "late-session", name: "3 PM–Close ±2% Dot", isActive: indicatorName === "late-session" }] : []),
     { id: "sma", name: "SMA(20,50,200)", isActive: indicatorName === "sma" },
     { id: "ema", name: "EMA", isActive: indicatorName === "ema" },
     { id: "ema9-20", name: "EMA 9/20 Overlay (toggle)", isActive: showEma9And20 },
