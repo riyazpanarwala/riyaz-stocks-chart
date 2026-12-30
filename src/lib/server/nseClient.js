@@ -327,7 +327,7 @@ function pickNearestExpiry(expiryDates) {
 
 export class NseIndia {
   constructor() {
-    this.baseUrl = "https://www.nseindia.com";
+    this.baseUrl = "https://www.nseindia.in";
     this.chartingBaseUrl = "https://charting.nseindia.com";
     this.cookieMaxAge = 60;
     this.maxRetries = 3;
@@ -345,9 +345,9 @@ export class NseIndia {
 
     this.http = axios.create({ timeout: 20000 });
     this.apiHeaders = {
-      Referer: "https://www.nseindia.com/",
+      Referer: "https://www.nseindia.in/",
       Accept: "application/json, text/plain, */*",
-      Origin: "https://www.nseindia.com",
+      Origin: "https://www.nseindia.in",
       "Accept-Language": "en-US,en;q=0.9",
       "Accept-Encoding": "gzip, deflate, br",
       Connection: "keep-alive",
@@ -393,6 +393,11 @@ export class NseIndia {
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
           "Accept-Language": "en-US,en;q=0.9",
           "Accept-Encoding": "gzip, deflate, br",
+          "Sec-Fetch-Dest": "document",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "none",
+          "Sec-Fetch-User": "?1",
+          "Upgrade-Insecure-Requests": "1",
           Connection: "keep-alive",
         },
       });
@@ -440,6 +445,9 @@ export class NseIndia {
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
           "Accept-Language": "en-US,en;q=0.9",
           "Accept-Encoding": "gzip, deflate, br",
+          "Sec-Fetch-Dest": "document",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "same-origin",
           Connection: "keep-alive",
           Referer: referer,
           ...(cookie ? { Cookie: cookie } : {}),
