@@ -23,6 +23,7 @@ import { useChainDerived }    from "./hooks/useChainDerived.js";
 import { useSnapshotHistory } from "./hooks/useSnapshotHistory.js";
 import { useSignalCandles } from "./hooks/useSignalCandles.js";
 import { useMockTrading } from "./hooks/useMockTrading.js";
+import { useMultiLegMock } from "./hooks/useMultiLegMock.js";
 import { useShoonyaLiveOrder } from "./hooks/useShoonyaLiveOrder.js";
 import { PositionPanel } from "./ui/PositionPanel.jsx";
 
@@ -45,6 +46,7 @@ import { CallPutDiffTable }   from "./ui/CallPutDiffTable.jsx";
 import { ExpiryGammaWatch } from "./ui/ExpiryGammaWatch.jsx";
 import { IVChangeTracker, OITimeline } from "./ui/ChainHistoryPanels.jsx";
 import { MockTradingPanel } from "./ui/MockTradingPanel.jsx";
+import { MultiLegMockPanel } from "./ui/MultiLegMockPanel.jsx";
 import { OrderConfirmModal } from "./ui/OrderConfirmModal.jsx";
 import { PayoffBuilder } from "./ui/PayoffBuilder.jsx";
 import OptionPremiumChart from "./ui/OptionPremiumChart.jsx";
@@ -132,6 +134,7 @@ export default function App({ initialSymbol = null }) {
   const [signalInterval, setSignalInterval] = useState(5);
   const [signalMode,     setSignalMode]     = useState("all");
   const [activeTab,      setActiveTab]      = useState("oi");
+  const [pendingMultiLeg, setPendingMultiLeg] = useState(null);
   const [selectedExpiry, setSelectedExpiry] = useState(null);
   const [premiumSelection, setPremiumSelection] = useState(null);
   const isInitializedRef = useRef(false);
@@ -262,6 +265,24 @@ export default function App({ initialSymbol = null }) {
     marketOpen: Boolean(mktStatus?.open && !error),
     now,
   });
+
+  // ── Multi-Leg Strategy Mock Trading Engine ───────────────
+  const multiLegMock = useMultiLegMock({
+    instrument,
+    activeExpiry,
+    rows,
+    spot: underlyingValue,
+    now,
+  });
+
+  const handleSendPayoffToMock = useCallback((payload) => {
+    setPendingMultiLeg(payload);
+    setActiveTab("multiLegMock");
+  }, []);
+
+  const clearPendingMultiLeg = useCallback(() => {
+    setPendingMultiLeg(null);
+  }, []);
 
   // ── 1-Click Shoonya Live Order Prompt + SL/Trail Manager ─
   // Respect selected signalMode for new live-order candidates while keeping exit management active.
@@ -797,6 +818,12 @@ export default function App({ initialSymbol = null }) {
                 activeTab={activeTab}
                 setActiveTab={setActiveTab}
               />
+              <Tab
+                id="multiLegMock"
+                label={`🧩 Multi-Leg Mock${multiLegMock.trades.length ? ` (${multiLegMock.stats.openCount > 0 ? `${multiLegMock.stats.openCount} Open · ` : ""}${multiLegMock.stats.netPnlRs >= 0 ? "+" : "-"}₹${Math.abs(Math.round(multiLegMock.stats.netPnlRs))})` : ""}`}
+                activeTab={activeTab}
+                setActiveTab={setActiveTab}
+              />
               {!isIndex && <Tab id="expiry" label="All Expiries" activeTab={activeTab} setActiveTab={setActiveTab} />}
             </div>
 
@@ -898,6 +925,7 @@ export default function App({ initialSymbol = null }) {
                       vix={rawData?.vix || null}
                       marketOpen={Boolean(mktStatus?.open && !error)}
                       sig={sig}
+                      onSendToMock={handleSendPayoffToMock}
                     />
                   )}
                   {activeTab === "inst"    && (
@@ -913,6 +941,16 @@ export default function App({ initialSymbol = null }) {
                     timestamp={error ? null : rawData.timestamp} candles={candles} now={now} marketOpen={mktStatus?.open} expiry={activeExpiry} sig={sig} />}
                   {activeTab === "breakout" && <BreakoutPanel signals={breakoutSignals} fetchedAt={fetchedAt} />}
                   {activeTab === "mock" && <MockTradingPanel {...mockTrading} liveOrder={liveOrder} now={now} />}
+                  {activeTab === "multiLegMock" && (
+                    <MultiLegMockPanel
+                      {...multiLegMock}
+                      rows={rows}
+                      spot={underlyingValue}
+                      atm={atm}
+                      pendingPreset={pendingMultiLeg}
+                      onClearPendingPreset={clearPendingMultiLeg}
+                    />
+                  )}
                   {activeTab === "expiry" && !isIndex && (
                     <ExpiryCards
                       rawData={rawData} expiries={expiries} activeExpiry={activeExpiry}

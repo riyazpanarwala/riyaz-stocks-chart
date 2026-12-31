@@ -209,6 +209,7 @@ export const PayoffBuilder = React.memo(function PayoffBuilder({
   vix = null,
   marketOpen = false,
   sig = null,
+  onSendToMock = null,
 }) {
   const strikes = useMemo(
     () => rows.map((r) => r.strikePrice).filter((s) => Number.isFinite(s)).sort((a, b) => a - b),
@@ -554,22 +555,46 @@ export const PayoffBuilder = React.memo(function PayoffBuilder({
           <span style={{ fontSize: 10, fontWeight: 700, color: C.muted, letterSpacing: 0.6 }}>
             STRATEGY LEGS ({legs.length})
           </span>
-          <button
-            type="button"
-            onClick={addLeg}
-            style={{
-              padding: "3px 9px",
-              borderRadius: 5,
-              border: `1px solid ${C.blue}66`,
-              background: "#14253d",
-              color: C.blue,
-              fontSize: 10,
-              fontWeight: 700,
-              cursor: "pointer",
-            }}
-          >
-            + Add Leg
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {onSendToMock && legs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onSendToMock({
+                  preset: activePreset,
+                  name: PRESET_INFO[activePreset]?.title || "Custom Strategy",
+                  legs: legs.map((l) => ({ action: l.action, side: l.side, strike: l.strike, lots: l.lots })),
+                })}
+                style={{
+                  padding: "3px 9px",
+                  borderRadius: 5,
+                  border: `1px solid ${C.green}`,
+                  background: C.greenBg,
+                  color: C.green,
+                  fontSize: 10,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                🧩 Send to Multi-Leg Mock →
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={addLeg}
+              style={{
+                padding: "3px 9px",
+                borderRadius: 5,
+                border: `1px solid ${C.blue}66`,
+                background: "#14253d",
+                color: C.blue,
+                fontSize: 10,
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              + Add Leg
+            </button>
+          </div>
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
