@@ -13,7 +13,6 @@ import { strikePitch } from "./utils/parsers.js";
 import { playBreakoutChime } from "./utils/soundAlerts.js";
 import {
   sendBreakoutSignalTelegramAction,
-  sendMockTradeTelegramAction,
   sendOptionBuySignalTelegramAction,
 } from "../../app/actions/optionSignalTelegram.js";
 
@@ -400,23 +399,6 @@ export default function App({ initialSymbol = null }) {
       }).catch(() => {});
     }
   }, [sig, chartSig, scalpSig, mockTrading.vReversal, signalMode, rows, atm, isIndex, instrument?.symbol, instrument?.lot, activeExpiry, underlyingValue]);
-
-  // ── Telegram alert trigger for newly opened mock trades ──
-  const seenMockTradeIdsRef = useRef(null);
-  useEffect(() => {
-    const todayTrades = mockTrading.todayTrades ?? [];
-    if (seenMockTradeIdsRef.current === null) {
-      // Seed with already-persisted trades on initial mount so reloads don't re-alert
-      seenMockTradeIdsRef.current = new Set(todayTrades.map((t) => t.id));
-      return;
-    }
-    for (const trade of todayTrades) {
-      if (!trade?.id || seenMockTradeIdsRef.current.has(trade.id)) continue;
-      seenMockTradeIdsRef.current.add(trade.id);
-      if (trade.status !== "OPEN") continue;
-      sendMockTradeTelegramAction(trade).catch(() => {});
-    }
-  }, [mockTrading.todayTrades]);
 
   // ── Handlers ─────────────────────────────────────────────
   const handleSymbolChange = useCallback((ins) => setInstrument(ins), []);
