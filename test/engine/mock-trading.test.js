@@ -581,3 +581,58 @@ test("overridePause keeps losses intact while resuming auto-mock after 3 consecu
     true
   );
 });
+
+test("BREAKEVEN_TRAIL with minor negative slippage is counted as breakeven and excluded from consecutiveLosses", () => {
+  const beTrades = [1, 2, 3].map((i) =>
+    closeMockTradeManually(
+      createMockTrade({
+        signalKey: `BE${i}`, symbol: "SENSEX", expiry: "31-DEC-2026", side: "PE", strike: 81700,
+        lotSize: 20, lots: 1,
+        plan: {
+          entrySpot: 81583,
+          entryOptionPrice: 243.7,
+          spotStop: 81630,
+          spotTgt1: 81520,
+          spotTgt2: 81480,
+          optStop: 195,
+          optTgt1: 317,
+          optTgt2: 352,
+        },
+        strength: 100,
+        now: i * 1000,
+      }),
+      { spot: 81571, liveOptionPrice: 243.0, reason: "BREAKEVEN_TRAIL", now: i * 1000 + 500 }
+    )
+  );
+
+  // Stats classify slipped BE exits as breakeven, not losses, while preserving exact P&L
+  const stats = computeMockStats(beTrades);
+  assert.equal(stats.wins, 0);
+  assert.equal(stats.losses, 0);
+  assert.equal(stats.breakeven, 3);
+  assert.equal(stats.realizedPnlRs, -42);
+  assert.equal(stats.byStrength.highConviction.losses, 0);
+
+  // 3 slipped BE exits must NOT pause auto-mock for consecutive losses
+  assert.equal(getAutoMockBlockStatus(beTrades, { now: 10 * 60_000 }).blocked, false);
+  assert.equal(
+    canAutoEnterMockTrade(beTrades, "SENSEX|31-DEC-2026|PE|81600", null, {
+      now: 10 * 60_000,
+      strength: 65,
+    }),
+    true
+  );
+
+  // A BE exit between two real STOP_LOSS exits neither increments nor breaks the real loss streak
+  const makeStopLoss = (id, ts) =>
+    closeMockTradeManually(
+      createMockTrade({
+        signalKey: id, symbol: "SENSEX", expiry: "31-DEC-2026", side: "PE", strike: 81700,
+        lotSize: 20, lots: 1, plan: samplePlan, strength: 70, now: ts,
+      }),
+      { spot: 81630, liveOptionPrice: 185, reason: "STOP_LOSS", now: ts + 500 }
+    );
+  const mixed = [makeStopLoss("SL1", 1000), beTrades[0], makeStopLoss("SL2", 5000)];
+  assert.equal(getAutoMockBlockStatus(mixed, { now: 16 * 60_000 }).reason, "COOLDOWN");
+  assert.equal(getAutoMockBlockStatus(mixed, { now: 26 * 60_000, strength: 65 }).reason, "LOW_STRENGTH_AFTER_2_LOSSES");
+});

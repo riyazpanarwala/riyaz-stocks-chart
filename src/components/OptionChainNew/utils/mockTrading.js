@@ -37,6 +37,10 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
+export function isBreakevenExit(trade) {
+  return Boolean(trade && trade.exitReason === "BREAKEVEN_TRAIL");
+}
+
 export const SL_STEP1_TRIGGER_RATIO = 0.30;
 export const SL_STEP1_RISK_REMAINING = 0.75; // tighten SL from -1.0R to -0.75R
 export const SL_STEP2_TRIGGER_RATIO = 0.50;
@@ -93,6 +97,7 @@ export function getAutoMockBlockStatus(trades = [], options = {}) {
 
     let consecutiveLosses = 0;
     for (const t of closed) {
+      if (isBreakevenExit(t)) continue;
       if ((t.pnlRs ?? 0) < 0) consecutiveLosses += 1;
       else break;
     }
@@ -183,6 +188,7 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
 
     let consecutiveLosses = 0;
     for (const t of closed) {
+      if (isBreakevenExit(t)) continue;
       if ((t.pnlRs ?? 0) < 0) consecutiveLosses += 1;
       else break;
     }
@@ -605,7 +611,7 @@ export function computeMockStats(trades = [], livePricesById = {}) {
         wins += 1;
         grossWinRs += pnl;
         if (bucket) bucket.wins += 1;
-      } else if (pnl < 0) {
+      } else if (pnl < 0 && !isBreakevenExit(t)) {
         losses += 1;
         grossLossRs += Math.abs(pnl);
         if (bucket) bucket.losses += 1;
