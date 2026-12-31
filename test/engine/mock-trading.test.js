@@ -581,3 +581,184 @@ test("overridePause keeps losses intact while resuming auto-mock after 3 consecu
     true
   );
 });
+
+test("BREAKEVEN_TRAIL with minor negative slippage is counted as breakeven and excluded from consecutiveLosses", () => {
+  const beTrades = [1, 2, 3].map((i) =>
+    closeMockTradeManually(
+      createMockTrade({
+        signalKey: `BE${i}`, symbol: "SENSEX", expiry: "31-DEC-2026", side: "PE", strike: 81700,
+        lotSize: 20, lots: 1,
+        plan: {
+          entrySpot: 81583,
+          entryOptionPrice: 243.7,
+          spotStop: 81630,
+          spotTgt1: 81520,
+          spotTgt2: 81480,
+          optStop: 195,
+          optTgt1: 317,
+          optTgt2: 352,
+        },
+        strength: 100,
+        now: i * 1000,
+      }),
+      { spot: 81571, liveOptionPrice: 243.0, reason: "BREAKEVEN_TRAIL", now: i * 1000 + 500 }
+    )
+  );
+
+  // Stats classify slipped BE exits as breakeven, not losses, while preserving exact P&L
+  const stats = computeMockStats(beTrades);
+  assert.equal(stats.wins, 0);
+  assert.equal(stats.losses, 0);
+  assert.equal(stats.breakeven, 3);
+  assert.equal(stats.realizedPnlRs, -42);
+  assert.equal(stats.byStrength.highConviction.losses, 0);
+
+  // 3 slipped BE exits must NOT pause auto-mock for consecutive losses
+  assert.equal(getAutoMockBlockStatus(beTrades, { now: 10 * 60_000 }).blocked, false);
+  assert.equal(
+    canAutoEnterMockTrade(beTrades, "SENSEX|31-DEC-2026|PE|81600", null, {
+      now: 10 * 60_000,
+      strength: 65,
+    }),
+    true
+  );
+
+  // A BE exit between two real STOP_LOSS exits neither increments nor breaks the real loss streak
+  const makeStopLoss = (id, ts) =>
+    closeMockTradeManually(
+      createMockTrade({
+        signalKey: id, symbol: "SENSEX", expiry: "31-DEC-2026", side: "PE", strike: 81700,
+        lotSize: 20, lots: 1, plan: samplePlan, strength: 70, now: ts,
+      }),
+      { spot: 81630, liveOptionPrice: 185, reason: "STOP_LOSS", now: ts + 500 }
+    );
+  const mixed = [makeStopLoss("SL1", 1000), beTrades[1], makeStopLoss("SL2", 5000)];
+  assert.equal(getAutoMockBlockStatus(mixed, { now: 16 * 60_000 }).reason, "COOLDOWN");
+  assert.equal(getAutoMockBlockStatus(mixed, { now: 26 * 60_000, strength: 65 }).reason, "LOW_STRENGTH_AFTER_2_LOSSES");
+
+  // Slipped negative BREAKEVEN_TRAIL stays in grossLossRs so profitFactor is never distorted to Infinity
+  const smallWin = closeMockTradeManually(
+    createMockTrade({
+      signalKey: "WIN_PF", symbol: "SENSEX", expiry: "31-DEC-2026", side: "PE", strike: 81700,
+      lotSize: 20, lots: 1, plan: samplePlan, strength: 70, now: 6000,
+    }),
+    { spot: 81500, liveOptionPrice: 200.5, reason: "TARGET_2", now: 7000 } // +₹10
+  );
+  const pfStats = computeMockStats([beTrades[0], smallWin]); // -₹14 + ₹10 = -₹4
+  assert.equal(pfStats.losses, 0);
+  assert.equal(pfStats.breakeven, 1);
+  assert.equal(pfStats.wins, 1);
+  assert.equal(pfStats.profitFactor, 0.71);
+});
+
+test("evaluateMockTradeTick never closes on the exact same entryTime tick (prevents 0-second STOP_LOSS)", () => {
+  const trade = createMockTrade({
+    signalKey: "Chart 5m|SENSEX|31-DEC-2026|CE|81900|2026-12-31T09:10:00Z",
+    symbol: "SENSEX",
+    expiry: "31-DEC-2026",
+    side: "CE",
+    strike: 81900,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 81972,
+      entryOptionPrice: 102.9,
+      spotStop: 81940,
+      spotTgt1: 82040,
+      spotTgt2: 82080,
+      optStop: 82,
+      optTgt1: 134,
+      optTgt2: 149,
+    },
+    now: 5000,
+  });
+
+  // Same timestamp as entry: must remain OPEN on SL, while still allowing favorable ticks to arm locks
+  const sameTick = evaluateMockTradeTick(trade, { spot: 81948, liveOptionPrice: 81.5, now: 5000 });
+  assert.equal(sameTick.status, "OPEN");
+  assert.equal(sameTick.exitReason, null);
+
+  const sameTickFav = evaluateMockTradeTick(trade, { spot: 82010, liveOptionPrice: 125, now: 5000 });
+  assert.equal(sameTickFav.status, "OPEN");
+  assert.equal(sameTickFav.beLocked, true);
+  assert.equal(sameTickFav.trailingStop, 102.9);
+
+  // Subsequent tick: closes normally on STOP_LOSS
+  const nextTick = evaluateMockTradeTick(trade, { spot: 81948, liveOptionPrice: 81.5, now: 6000 });
+  assert.equal(nextTick.status, "CLOSED");
+  assert.equal(nextTick.exitReason, "STOP_LOSS");
+  assert.equal(nextTick.exitPrice, 81.5);
+});
+
+test("evaluateMockTradeTick trails in 2 steps between T1 and T2 (81900 PE & 81700 PE replays)", () => {
+  const pe81900 = createMockTrade({
+    signalKey: "V-Reversal|SENSEX|31-DEC-2026|PE|81900",
+    symbol: "SENSEX",
+    expiry: "31-DEC-2026",
+    side: "PE",
+    strike: 81900,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 81809,
+      entryOptionPrice: 142.3,
+      spotStop: 81850,
+      spotTgt1: 81750,
+      spotTgt2: 81720,
+      optStop: 114,
+      optTgt1: 184,
+      optTgt2: 204,
+    },
+    now: 1000,
+  });
+
+  // At T1 (184): locks +60% of T1 gain (142.3 + 41.7 * 0.6 = 167.32)
+  const atT1 = evaluateMockTradeTick(pe81900, { spot: 81750, liveOptionPrice: 184, now: 2000 });
+  assert.equal(atT1.t1Hit, true);
+  assert.equal(atT1.t1TrailStep, 0);
+  assert.equal(atT1.trailingStop, 167.32);
+
+  // At 40% T1->T2 (184 + 20 * 0.4 = 192): locks +85% of T1 gain (142.3 + 41.7 * 0.85 = 177.75)
+  const step1 = evaluateMockTradeTick(atT1, { spot: 81740, liveOptionPrice: 192, now: 3000 });
+  assert.equal(step1.t1TrailStep, 1);
+  assert.equal(step1.trailingStop, 177.75);
+
+  // At peak 203.8 (99% of T1->T2): Step 2 locks T1 (184.0)
+  const step2 = evaluateMockTradeTick(step1, { spot: 81722, liveOptionPrice: 203.8, now: 4000 });
+  assert.equal(step2.t1TrailStep, 2);
+  assert.equal(step2.trailingStop, 184);
+
+  // Pullback to 183.5 exits at PROFIT_LOCK_TRAIL near T1 (+824) instead of falling to 167.3 (+498)
+  const exited = evaluateMockTradeTick(step2, { spot: 81763, liveOptionPrice: 183.5, now: 5000 });
+  assert.equal(exited.status, "CLOSED");
+  assert.equal(exited.exitReason, "PROFIT_LOCK_TRAIL");
+  assert.equal(exited.pnlPts, 41.2);
+  assert.equal(exited.pnlRs, 824);
+
+  // Replay 81700 PE (T1 277, T2 307, peak 300.6 >= 299.5 step 2 trigger)
+  const pe81700 = createMockTrade({
+    signalKey: "Chart 5m|SENSEX|31-DEC-2026|PE|81700",
+    symbol: "SENSEX",
+    expiry: "31-DEC-2026",
+    side: "PE",
+    strike: 81700,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 81648,
+      entryOptionPrice: 212.7,
+      spotStop: 81700,
+      spotTgt1: 81570,
+      spotTgt2: 81530,
+      optStop: 170,
+      optTgt1: 277,
+      optTgt2: 307,
+    },
+    now: 1000,
+  });
+
+  const pe81700Peak = evaluateMockTradeTick(pe81700, { spot: 81540, liveOptionPrice: 300.6, now: 2000 });
+  assert.equal(pe81700Peak.t1Hit, true);
+  assert.equal(pe81700Peak.t1TrailStep, 2);
+  assert.equal(pe81700Peak.trailingStop, 277);
+});

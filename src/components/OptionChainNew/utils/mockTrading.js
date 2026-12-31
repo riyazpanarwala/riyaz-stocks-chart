@@ -37,6 +37,10 @@ function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
+export function isBreakevenExit(trade) {
+  return Boolean(trade && trade.exitReason === "BREAKEVEN_TRAIL");
+}
+
 export const SL_STEP1_TRIGGER_RATIO = 0.30;
 export const SL_STEP1_RISK_REMAINING = 0.75; // tighten SL from -1.0R to -0.75R
 export const SL_STEP2_TRIGGER_RATIO = 0.50;
@@ -44,6 +48,10 @@ export const SL_STEP2_RISK_REMAINING = 0.50; // tighten SL from -0.75R to -0.50R
 export const BREAKEVEN_TRIGGER_RATIO = 0.65;
 export const PRE_T1_LOCK_TRIGGER_RATIO = 0.80;
 export const PRE_T1_LOCK_RATIO = 0.30;
+export const T1_TO_T2_STEP1_TRIGGER_RATIO = 0.40;
+export const T1_TO_T2_STEP1_LOCK_RATIO = 0.85;
+export const T1_TO_T2_STEP2_TRIGGER_RATIO = 0.75;
+export const T1_TO_T2_STEP2_LOCK_RATIO = 1.00;
 export const T2_FLOOR_LOCK_RATIO = 0.80;
 export const T2_TRAIL_BUFFER_RATIO = 0.20;
 
@@ -93,6 +101,7 @@ export function getAutoMockBlockStatus(trades = [], options = {}) {
 
     let consecutiveLosses = 0;
     for (const t of closed) {
+      if (isBreakevenExit(t)) continue;
       if ((t.pnlRs ?? 0) < 0) consecutiveLosses += 1;
       else break;
     }
@@ -183,6 +192,7 @@ export function canAutoEnterMockTrade(trades = [], signalKey, lastEnteredSignalK
 
     let consecutiveLosses = 0;
     for (const t of closed) {
+      if (isBreakevenExit(t)) continue;
       if ((t.pnlRs ?? 0) < 0) consecutiveLosses += 1;
       else break;
     }
@@ -255,6 +265,7 @@ export function createMockTrade({
     preT1LockedAt: null,
     t1Hit: false,
     t1HitAt: null,
+    t1TrailStep: 0,
     t2Hit: false,
     t2HitAt: null,
     trailingStop: null,
@@ -308,6 +319,7 @@ export function evaluateMockTradeTick(
   }
 ) {
   if (!trade || trade.status !== "OPEN") return trade;
+  const isEntryTick = Number.isFinite(trade.entryTime) && Number.isFinite(now) && now <= trade.entryTime;
 
   const isBull = trade.side === "CE";
   const hasOpt = isPlausibleOptionPrice(liveOptionPrice, trade.entryPrice, spot);
@@ -399,7 +411,36 @@ export function evaluateMockTradeTick(
         ...next,
         t1Hit: true,
         t1HitAt: now,
-        trailingStop: profitLock,
+        t1TrailStep: next.t1TrailStep ?? 0,
+        trailingStop: next.trailingStop != null ? Math.max(next.trailingStop, profitLock) : profitLock,
+      };
+    }
+  }
+
+  // Progressive post-T1 trailing between T1 and T2:
+  //   40% of T1 -> T2 => lock +85% of T1 gain (T1 (+85%))
+  //   75% of T1 -> T2 => lock 100% of T1 gain (T1 Lock)
+  if (next.t1Hit && !next.t2Hit && hasOpt && next.optTgt2 > next.optTgt1 && next.optTgt1 > next.entryPrice) {
+    const t1Gain = next.optTgt1 - next.entryPrice;
+    const t1ToT2 = next.optTgt2 - next.optTgt1;
+    const step1Trigger = round2(next.optTgt1 + t1ToT2 * T1_TO_T2_STEP1_TRIGGER_RATIO);
+    const step2Trigger = round2(next.optTgt1 + t1ToT2 * T1_TO_T2_STEP2_TRIGGER_RATIO);
+
+    if ((next.t1TrailStep ?? 0) < 1 && liveOptionPrice >= step1Trigger) {
+      const lock1 = round2(next.entryPrice + t1Gain * T1_TO_T2_STEP1_LOCK_RATIO);
+      next = {
+        ...next,
+        t1TrailStep: 1,
+        trailingStop: next.trailingStop != null ? Math.max(next.trailingStop, lock1) : lock1,
+      };
+    }
+
+    if ((next.t1TrailStep ?? 0) < 2 && liveOptionPrice >= step2Trigger) {
+      const lock2 = round2(next.entryPrice + t1Gain * T1_TO_T2_STEP2_LOCK_RATIO);
+      next = {
+        ...next,
+        t1TrailStep: 2,
+        trailingStop: next.trailingStop != null ? Math.max(next.trailingStop, lock2) : lock2,
       };
     }
   }
@@ -462,7 +503,7 @@ export function evaluateMockTradeTick(
       const hitSl = hasOpt
         ? liveOptionPrice <= next.optStop
         : (hasSpot && (isBull ? spot <= next.spotStop : spot >= next.spotStop));
-      if (hitSl) {
+      if (hitSl && !isEntryTick) {
         return closeMockTradeManually(next, {
           spot,
           liveOptionPrice: hasOpt ? liveOptionPrice : next.optStop,
@@ -524,7 +565,11 @@ export function evaluateMockTradeTick(
 export function getTrailStepLabel(trade) {
   if (!trade) return "";
   if (trade.t2Hit) return "T2 Open";
-  if (trade.t1Hit) return "T1 (+60%)";
+  if (trade.t1Hit) {
+    if ((trade.t1TrailStep ?? 0) >= 2) return "T1 Lock";
+    if ((trade.t1TrailStep ?? 0) === 1) return "T1 (+85%)";
+    return "T1 (+60%)";
+  }
   if (trade.preT1Locked) return "Pre-T1 (+30%)";
   if (trade.beLocked) return "BE";
   if ((trade.slReducedStep ?? 0) === 2) return "SL -0.5R";
@@ -606,9 +651,14 @@ export function computeMockStats(trades = [], livePricesById = {}) {
         grossWinRs += pnl;
         if (bucket) bucket.wins += 1;
       } else if (pnl < 0) {
-        losses += 1;
+        // Keep slipped negative BREAKEVEN_TRAIL P&L in grossLossRs so profitFactor stays accurate
         grossLossRs += Math.abs(pnl);
-        if (bucket) bucket.losses += 1;
+        if (isBreakevenExit(t)) {
+          breakeven += 1;
+        } else {
+          losses += 1;
+          if (bucket) bucket.losses += 1;
+        }
       } else {
         breakeven += 1;
       }
