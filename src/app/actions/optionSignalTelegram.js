@@ -105,6 +105,98 @@ export async function sendOptionBuySignalTelegramAction(payload) {
   return res;
 }
 
+function isBreakoutMockTrade(trade) {
+  const label = String(trade?.strategyLabel || "").trim().toLowerCase();
+  if (label === "breakout") return true;
+  return String(trade?.signalKey || "").startsWith("Breakout|");
+}
+
+function getMockTradeStrategyLabel(trade) {
+  if (trade?.strategyLabel) return trade.strategyLabel;
+  const signalKey = String(trade?.signalKey || "");
+  return signalKey.includes("|") ? signalKey.split("|")[0] : "";
+}
+
+function buildMockTradeMessage(trade) {
+  const isCall = trade.side === "CE";
+  const strategyLabel = getMockTradeStrategyLabel(trade);
+  const tag = strategyLabel ? ` [${strategyLabel}]` : "";
+  const header = isCall
+    ? `🟢 BUY CALL (CE) — MOCK TRADE OPENED${tag}`
+    : `🔴 BUY PUT (PE) — MOCK TRADE OPENED${tag}`;
+  const istTime = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  }).format(new Date(Number.isFinite(Number(trade.entryTime)) ? Number(trade.entryTime) : Date.now()));
+
+  const strengthLabel = Number.isFinite(Number(trade.strength))
+    ? `${Number(trade.strength)}%`
+    : "—";
+
+  const lines = [
+    header,
+    ...(strategyLabel ? [`Strategy: ${strategyLabel}`] : []),
+    `Instrument: ${trade.symbol || "—"} | Expiry: ${trade.expiry || "—"}`,
+    `Contract: ${trade.strike ?? "—"} ${trade.side ?? ""}`.trim(),
+    `Qty: ${trade.qty ?? "—"} (${trade.lots ?? 1}×${trade.lotSize ?? 1})`,
+    `Entry Price: ₹${fmt(trade.entryPrice)} | Entry Spot: ${fmt(trade.entrySpot, 1)}`,
+    "",
+    `Stop-Loss (Spot): ${fmt(trade.spotStop, 1)} | Opt SL: ₹${fmt(trade.optStop)}`,
+    `Target 1 (Spot): ${fmt(trade.spotTgt1, 1)} | Opt T1: ₹${fmt(trade.optTgt1)}`,
+    `Target 2 (Spot): ${fmt(trade.spotTgt2, 1)} | Opt T2: ₹${fmt(trade.optTgt2)}`,
+    `Conviction: ${strengthLabel}`,
+  ];
+
+  if (trade.triggerTitle) {
+    lines.push(`Trigger: ${trade.triggerTitle}`);
+  }
+  lines.push(`Entered: ${istTime} IST`);
+  lines.push("Max Hold: 40m (or EOD square-off).");
+
+  return lines.join("\n");
+}
+
+/**
+ * Server Action: sendMockTradeTelegramAction
+ * Dispatches a Telegram alert when a non-breakout BUY CALL / BUY PUT mock trade opens.
+ * Breakout signals are alerted separately by sendBreakoutSignalTelegramAction.
+ * Deduplicates by trade.id.
+ */
+export async function sendMockTradeTelegramAction(trade) {
+  if (!trade?.id || trade.status !== "OPEN") {
+    return { sent: false, skipped: true, reason: "Not an open mock trade." };
+  }
+  if (isBreakoutMockTrade(trade)) {
+    return { sent: false, skipped: true, reason: "Breakout alerts are sent separately." };
+  }
+  if (!trade.strike || !trade.side || !Number.isFinite(Number(trade.entryPrice))) {
+    return { sent: false, skipped: true, reason: "Incomplete mock trade payload." };
+  }
+
+  const key = `mock:${trade.id}`;
+  if (sentKeys.has(key)) {
+    return { sent: false, skipped: true, duplicate: true };
+  }
+
+  const text = buildMockTradeMessage(trade);
+  const res = await sendTelegramMessage(text);
+
+  if (res?.sent) {
+    if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
+      const oldest = sentKeys.values().next().value;
+      sentKeys.delete(oldest);
+    }
+    sentKeys.add(key);
+  }
+
+  return res;
+}
+
 function buildBreakoutSignalMessage({
   symbol,
   expiry,
