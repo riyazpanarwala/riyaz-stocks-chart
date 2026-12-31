@@ -48,6 +48,10 @@ export const SL_STEP2_RISK_REMAINING = 0.50; // tighten SL from -0.75R to -0.50R
 export const BREAKEVEN_TRIGGER_RATIO = 0.65;
 export const PRE_T1_LOCK_TRIGGER_RATIO = 0.80;
 export const PRE_T1_LOCK_RATIO = 0.30;
+export const T1_TO_T2_STEP1_TRIGGER_RATIO = 0.40;
+export const T1_TO_T2_STEP1_LOCK_RATIO = 0.85;
+export const T1_TO_T2_STEP2_TRIGGER_RATIO = 0.75;
+export const T1_TO_T2_STEP2_LOCK_RATIO = 1.00;
 export const T2_FLOOR_LOCK_RATIO = 0.80;
 export const T2_TRAIL_BUFFER_RATIO = 0.20;
 
@@ -261,6 +265,7 @@ export function createMockTrade({
     preT1LockedAt: null,
     t1Hit: false,
     t1HitAt: null,
+    t1TrailStep: 0,
     t2Hit: false,
     t2HitAt: null,
     trailingStop: null,
@@ -409,7 +414,36 @@ export function evaluateMockTradeTick(
         ...next,
         t1Hit: true,
         t1HitAt: now,
-        trailingStop: profitLock,
+        t1TrailStep: next.t1TrailStep ?? 0,
+        trailingStop: next.trailingStop != null ? Math.max(next.trailingStop, profitLock) : profitLock,
+      };
+    }
+  }
+
+  // Progressive post-T1 trailing between T1 and T2:
+  //   40% of T1 -> T2 => lock +85% of T1 gain (T1 (+85%))
+  //   75% of T1 -> T2 => lock 100% of T1 gain (T1 Lock)
+  if (next.t1Hit && !next.t2Hit && hasOpt && next.optTgt2 > next.optTgt1 && next.optTgt1 > next.entryPrice) {
+    const t1Gain = next.optTgt1 - next.entryPrice;
+    const t1ToT2 = next.optTgt2 - next.optTgt1;
+    const step1Trigger = round2(next.optTgt1 + t1ToT2 * T1_TO_T2_STEP1_TRIGGER_RATIO);
+    const step2Trigger = round2(next.optTgt1 + t1ToT2 * T1_TO_T2_STEP2_TRIGGER_RATIO);
+
+    if ((next.t1TrailStep ?? 0) < 1 && liveOptionPrice >= step1Trigger) {
+      const lock1 = round2(next.entryPrice + t1Gain * T1_TO_T2_STEP1_LOCK_RATIO);
+      next = {
+        ...next,
+        t1TrailStep: 1,
+        trailingStop: next.trailingStop != null ? Math.max(next.trailingStop, lock1) : lock1,
+      };
+    }
+
+    if ((next.t1TrailStep ?? 0) < 2 && liveOptionPrice >= step2Trigger) {
+      const lock2 = round2(next.entryPrice + t1Gain * T1_TO_T2_STEP2_LOCK_RATIO);
+      next = {
+        ...next,
+        t1TrailStep: 2,
+        trailingStop: next.trailingStop != null ? Math.max(next.trailingStop, lock2) : lock2,
       };
     }
   }
@@ -534,7 +568,11 @@ export function evaluateMockTradeTick(
 export function getTrailStepLabel(trade) {
   if (!trade) return "";
   if (trade.t2Hit) return "T2 Open";
-  if (trade.t1Hit) return "T1 (+60%)";
+  if (trade.t1Hit) {
+    if ((trade.t1TrailStep ?? 0) >= 2) return "T1 Lock";
+    if ((trade.t1TrailStep ?? 0) === 1) return "T1 (+85%)";
+    return "T1 (+60%)";
+  }
   if (trade.preT1Locked) return "Pre-T1 (+30%)";
   if (trade.beLocked) return "BE";
   if ((trade.slReducedStep ?? 0) === 2) return "SL -0.5R";

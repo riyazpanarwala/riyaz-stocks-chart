@@ -670,3 +670,76 @@ test("evaluateMockTradeTick never closes on the exact same entryTime tick (preve
   assert.equal(nextTick.exitReason, "STOP_LOSS");
   assert.equal(nextTick.exitPrice, 81.5);
 });
+
+test("evaluateMockTradeTick trails in 2 steps between T1 and T2 (81900 PE & 81700 PE replays)", () => {
+  const pe81900 = createMockTrade({
+    signalKey: "V-Reversal|SENSEX|31-DEC-2026|PE|81900",
+    symbol: "SENSEX",
+    expiry: "31-DEC-2026",
+    side: "PE",
+    strike: 81900,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 81809,
+      entryOptionPrice: 142.3,
+      spotStop: 81850,
+      spotTgt1: 81750,
+      spotTgt2: 81720,
+      optStop: 114,
+      optTgt1: 184,
+      optTgt2: 204,
+    },
+    now: 1000,
+  });
+
+  // At T1 (184): locks +60% of T1 gain (142.3 + 41.7 * 0.6 = 167.32)
+  const atT1 = evaluateMockTradeTick(pe81900, { spot: 81750, liveOptionPrice: 184, now: 2000 });
+  assert.equal(atT1.t1Hit, true);
+  assert.equal(atT1.t1TrailStep, 0);
+  assert.equal(atT1.trailingStop, 167.32);
+
+  // At 40% T1->T2 (184 + 20 * 0.4 = 192): locks +85% of T1 gain (142.3 + 41.7 * 0.85 = 177.75)
+  const step1 = evaluateMockTradeTick(atT1, { spot: 81740, liveOptionPrice: 192, now: 3000 });
+  assert.equal(step1.t1TrailStep, 1);
+  assert.equal(step1.trailingStop, 177.75);
+
+  // At peak 203.8 (99% of T1->T2): Step 2 locks T1 (184.0)
+  const step2 = evaluateMockTradeTick(step1, { spot: 81722, liveOptionPrice: 203.8, now: 4000 });
+  assert.equal(step2.t1TrailStep, 2);
+  assert.equal(step2.trailingStop, 184);
+
+  // Pullback to 183.5 exits at PROFIT_LOCK_TRAIL near T1 (+824) instead of falling to 167.3 (+498)
+  const exited = evaluateMockTradeTick(step2, { spot: 81763, liveOptionPrice: 183.5, now: 5000 });
+  assert.equal(exited.status, "CLOSED");
+  assert.equal(exited.exitReason, "PROFIT_LOCK_TRAIL");
+  assert.equal(exited.pnlPts, 41.2);
+  assert.equal(exited.pnlRs, 824);
+
+  // Replay 81700 PE (T1 277, T2 307, peak 300.6 >= 299.5 step 2 trigger)
+  const pe81700 = createMockTrade({
+    signalKey: "Chart 5m|SENSEX|31-DEC-2026|PE|81700",
+    symbol: "SENSEX",
+    expiry: "31-DEC-2026",
+    side: "PE",
+    strike: 81700,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 81648,
+      entryOptionPrice: 212.7,
+      spotStop: 81700,
+      spotTgt1: 81570,
+      spotTgt2: 81530,
+      optStop: 170,
+      optTgt1: 277,
+      optTgt2: 307,
+    },
+    now: 1000,
+  });
+
+  const pe81700Peak = evaluateMockTradeTick(pe81700, { spot: 81540, liveOptionPrice: 300.6, now: 2000 });
+  assert.equal(pe81700Peak.t1Hit, true);
+  assert.equal(pe81700Peak.t1TrailStep, 2);
+  assert.equal(pe81700Peak.trailingStop, 277);
+});
