@@ -250,6 +250,163 @@ export function suggestStrategyRisk(preview, preset = "custom") {
   return { slRs: null, targetRs: null, ruleLabel: "" };
 }
 
+export function getWorstLegSpreadPct(rows = [], legs = []) {
+  let worst = null;
+  for (const leg of legs) {
+    const quote = getLegQuote(rows, leg.strike, leg.side);
+    if (quote.bid > 0 && quote.ask >= quote.bid) {
+      const mid = (quote.bid + quote.ask) / 2;
+      const pct = mid > 0 ? ((quote.ask - quote.bid) / mid) * 100 : 0;
+      if (worst == null || pct > worst) worst = pct;
+    }
+  }
+  return worst != null ? round2(worst) : null;
+}
+
+/**
+ * Evaluates live market conditions for auto-entering a multi-leg strategy mock trade.
+ * Mirrors the Payoff tab's Live Conditions Checklist, adding strict signal/price gates
+ * for automated entries.
+ */
+export function evaluateStrategyReadiness({
+  preset = "bull-call",
+  rows = [],
+  legs = [],
+  preview = null,
+  spot = 0,
+  straddleInfo = null,
+  vix = null,
+  marketOpen = false,
+  sig = null,
+} = {}) {
+  const checks = [];
+  const regimeStatus = straddleInfo?.regime?.status || null;
+  const vixVal = Number(vix?.value) || 0;
+  const vixPct = Number(vix?.percentChange) || 0;
+
+  if (!marketOpen) {
+    checks.push({ level: "fail", label: "Market closed", detail: "Auto-entry only runs during live market hours." });
+  } else {
+    checks.push({ level: "pass", label: "Market live", detail: "Live option chain active." });
+  }
+
+  if (!legs.length || preview?.missingLegPrice) {
+    checks.push({ level: "fail", label: "Missing leg prices", detail: "All strategy legs need live prices > 0." });
+  } else {
+    checks.push({ level: "pass", label: "Prices valid", detail: "All legs have live quotes." });
+  }
+
+  if (preset === "bull-call" || preset === "bear-put") {
+    const wantBull = preset === "bull-call";
+    const expectedSig = wantBull ? "BUY CALL" : "BUY PUT";
+    const soldLeg = legs.find((l) => l.action === "SELL");
+    const wallOk = soldLeg && spot > 0
+      ? (wantBull ? soldLeg.strike > spot : soldLeg.strike < spot)
+      : false;
+
+    if (sig?.rawSignal === expectedSig && !sig?.isLatched) {
+      checks.push({ level: "pass", label: `Signal: ${expectedSig}`, detail: "Matches live directional signal." });
+    } else if (sig?.rawSignal === expectedSig && sig?.isLatched) {
+      checks.push({ level: "warn", label: `Signal latched`, detail: `Waiting for fresh ${expectedSig} trigger.` });
+    } else {
+      checks.push({ level: "fail", label: `Need ${expectedSig}`, detail: `Current signal is ${sig?.rawSignal || "WAIT"}.` });
+    }
+
+    const rr = preview?.rrNum;
+    if (rr != null) {
+      if (rr >= 1.5) {
+        checks.push({ level: "pass", label: `Good R:R (1 : ${rr.toFixed(2)})`, detail: "Reward comfortably exceeds risk." });
+      } else if (rr >= 1.0) {
+        checks.push({ level: "warn", label: `Moderate R:R (1 : ${rr.toFixed(2)})`, detail: "R:R below 1:1.5 preferred threshold." });
+      } else {
+        checks.push({ level: "fail", label: `Weak R:R (1 : ${rr.toFixed(2)})`, detail: "Max profit is less than max loss." });
+      }
+    }
+
+    checks.push({
+      level: wallOk ? "pass" : "fail",
+      label: wallOk ? "Sold strike beyond spot" : "Spot past sold strike",
+      detail: wallOk ? "Spot has room toward the short strike." : "Spot has already crossed the short leg.",
+    });
+  } else if (preset === "long-straddle") {
+    if (regimeStatus === "EXPANDING") {
+      checks.push({ level: "pass", label: "Volatility Expanding", detail: "Straddle premium is rising." });
+    } else if (regimeStatus === "DECAYING") {
+      checks.push({ level: "fail", label: "Theta Crush active", detail: "Avoid buying straddle in decay." });
+    } else {
+      checks.push({ level: "fail", label: "No vol expansion", detail: "Waiting for EXPANDING straddle regime." });
+    }
+
+    if (vixVal > 0) {
+      if (vixPct >= 5) {
+        checks.push({ level: "fail", label: `VIX spiked (+${vixPct.toFixed(1)}%)`, detail: "Risk of IV crush." });
+      } else if (vixVal <= 15) {
+        checks.push({ level: "pass", label: `Calm VIX (${vixVal.toFixed(2)})`, detail: "Favorable entry IV." });
+      } else {
+        checks.push({ level: "warn", label: `Elevated VIX (${vixVal.toFixed(2)})`, detail: "Needs a bigger move." });
+      }
+    }
+  } else if (preset === "iron-condor" || preset === "short-straddle") {
+    if (regimeStatus === "DECAYING") {
+      checks.push({ level: "pass", label: "Theta Crush active", detail: "Favorable for selling premium." });
+    } else if (regimeStatus === "EXPANDING") {
+      checks.push({ level: "fail", label: "Volatility Expanding", detail: "Avoid selling into expansion." });
+    } else {
+      checks.push({ level: "warn", label: "Premium Balanced", detail: "Prefer DECAYING regime for short vol." });
+    }
+
+    if (vixVal > 0) {
+      if (vixPct >= 5) {
+        checks.push({ level: "fail", label: `VIX jumping (+${vixPct.toFixed(1)}%)`, detail: "Avoid selling during IV spike." });
+      } else {
+        checks.push({ level: "pass", label: `Stable VIX (${vixVal.toFixed(2)})`, detail: "No sharp IV spike." });
+      }
+    }
+  }
+
+  const worstSpreadPct = getWorstLegSpreadPct(rows, legs);
+  if (worstSpreadPct != null) {
+    if (worstSpreadPct <= 0.5) {
+      checks.push({ level: "pass", label: `Tight spread (${worstSpreadPct.toFixed(2)}%)`, detail: "Low slippage." });
+    } else if (worstSpreadPct <= 1.5) {
+      checks.push({ level: "warn", label: `Moderate spread (${worstSpreadPct.toFixed(2)}%)`, detail: "Acceptable slippage." });
+    } else {
+      checks.push({ level: "fail", label: `Wide spread (${worstSpreadPct.toFixed(2)}%)`, detail: "Illiquid leg — skipping auto-entry." });
+    }
+  }
+
+  const fails = checks.filter((c) => c.level === "fail").length;
+  const warns = checks.filter((c) => c.level === "warn").length;
+  const verdict = fails > 0 ? "AVOID" : warns > 0 ? "CAUTION" : "FAVORABLE";
+  const canAutoEnter = fails === 0 && warns === 0;
+
+  return {
+    verdict,
+    canAutoEnter,
+    checks,
+    firstBlocker: checks.find((c) => c.level === "fail")?.label || checks.find((c) => c.level === "warn")?.label || null,
+  };
+}
+
+export function canAutoEnterMultiLeg(trades = [], { symbol, expiry, preset, cooldownMs = 30 * 60_000, now = Date.now() } = {}) {
+  const sameKey = (t) => t.symbol === symbol && t.expiry === expiry && t.preset === preset;
+
+  if (trades.some((t) => t.status === "OPEN" && sameKey(t))) {
+    return { allowed: false, reason: "OPEN_EXISTS", label: `Already have an open ${getPresetLabel(preset)}` };
+  }
+
+  const recent = trades
+    .filter((t) => sameKey(t) && t.isAuto)
+    .sort((a, b) => (b.entryTime ?? 0) - (a.entryTime ?? 0))[0];
+
+  if (recent && Number.isFinite(recent.entryTime) && now - recent.entryTime < cooldownMs) {
+    const mins = Math.max(1, Math.ceil((cooldownMs - (now - recent.entryTime)) / 60_000));
+    return { allowed: false, reason: "COOLDOWN", label: `Cooldown: ${mins}m left` };
+  }
+
+  return { allowed: true, reason: null, label: "Ready" };
+}
+
 export function createMultiLegTrade({
   name,
   preset = "custom",
@@ -263,6 +420,7 @@ export function createMultiLegTrade({
   slRs = null,
   targetRs = null,
   note = "",
+  isAuto = false,
   now = Date.now(),
 }) {
   const safeLotSize = Math.max(1, Number(lotSize) || 1);
@@ -317,6 +475,7 @@ export function createMultiLegTrade({
     slRs: safeSl,
     targetRs: safeTarget,
     note: String(note || "").trim(),
+    isAuto: Boolean(isAuto),
     status: "OPEN",
     maxPnlRs: 0,
     minPnlRs: 0,

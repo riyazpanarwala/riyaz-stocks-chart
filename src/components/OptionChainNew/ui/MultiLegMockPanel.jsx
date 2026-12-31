@@ -47,6 +47,9 @@ export function MultiLegMockPanel({
   currentSymbol = null,
   currentExpiry = null,
   crossSymbolOpenTrades = [],
+  autoSettings = { autoEntry: false, autoPreset: "bull-call", fillMode: "bidask" },
+  setAutoSettings = null,
+  autoStatus = null,
   placeStrategyTrade,
   closeTrade,
   closeAllOpen,
@@ -260,6 +263,91 @@ export function MultiLegMockPanel({
           padding: "8px 12px", fontSize: 11, color: C.green, fontWeight: 600,
         }}>
           ✓ {toast}
+        </div>
+      )}
+
+      {/* Auto-Entry Rules Bar */}
+      {setAutoSettings && autoStatus && (
+        <div style={{
+          background: C.surface, border: `1px solid ${autoSettings.autoEntry ? C.green + "66" : C.border}`,
+          borderRadius: 8, padding: "10px 14px", display: "flex", flexDirection: "column", gap: 8,
+        }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                onClick={() => setAutoSettings((prev) => ({ ...prev, autoEntry: !prev.autoEntry }))}
+                style={{
+                  padding: "5px 10px", borderRadius: 6, cursor: "pointer", fontSize: 11, fontWeight: 700,
+                  border: `1px solid ${autoSettings.autoEntry ? C.green : C.border}`,
+                  background: autoSettings.autoEntry ? C.greenBg : C.surface2,
+                  color: autoSettings.autoEntry ? C.green : C.muted,
+                }}
+              >
+                Auto-Entry: {autoSettings.autoEntry ? "ON" : "OFF"}
+              </button>
+
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, color: C.muted }}>
+                Strategy
+                <select
+                  value={autoSettings.autoPreset}
+                  onChange={(e) => setAutoSettings((prev) => ({ ...prev, autoPreset: e.target.value }))}
+                  style={{
+                    background: C.bg, color: C.text, border: `1px solid ${C.border}`,
+                    borderRadius: 5, padding: "4px 6px", fontSize: 11,
+                  }}
+                >
+                  {MULTI_LEG_PRESETS.map((p) => (
+                    <option key={p.id} value={p.id}>{p.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <span style={{ fontSize: 10, color: C.muted }}>
+                {!autoSettings.autoEntry
+                  ? "Turn ON to auto-enter when all conditions are FAVORABLE (30m cooldown, 1 open per strategy)."
+                  : !autoStatus.gate?.allowed
+                    ? `⏸ ${autoStatus.gate?.label}`
+                    : autoStatus.readiness?.canAutoEnter
+                      ? "✓ All conditions FAVORABLE — ready to enter"
+                      : `Waiting: ${autoStatus.readiness?.firstBlocker || "conditions not met"}`}
+              </span>
+            </div>
+
+            <span style={{
+              fontSize: 10, fontWeight: 800, padding: "2px 8px", borderRadius: 4,
+              color: autoStatus.readiness?.verdict === "FAVORABLE"
+                ? C.green
+                : autoStatus.readiness?.verdict === "CAUTION"
+                  ? C.yellow
+                  : C.red,
+              border: `1px solid ${autoStatus.readiness?.verdict === "FAVORABLE"
+                ? C.green
+                : autoStatus.readiness?.verdict === "CAUTION"
+                  ? C.yellow
+                  : C.red}55`,
+              background: C.bg,
+            }}>
+              {autoStatus.readiness?.verdict || "AVOID"}
+            </span>
+          </div>
+
+          {autoStatus.readiness?.checks?.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "4px 12px", fontSize: 10 }}>
+              {autoStatus.readiness.checks.map((c, idx) => (
+                <span
+                  key={idx}
+                  title={c.detail}
+                  style={{
+                    color: c.level === "pass" ? C.green : c.level === "fail" ? C.red : C.yellow,
+                    cursor: "help",
+                  }}
+                >
+                  {c.level === "pass" ? "✓" : c.level === "fail" ? "✕" : "⚠"} <b>{c.label}</b>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

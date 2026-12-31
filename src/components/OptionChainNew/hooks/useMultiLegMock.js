@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  buildPresetLegs,
+  canAutoEnterMultiLeg,
   closeMultiLegTrade,
   computeMultiLegStats,
   createMultiLegTrade,
   evaluateMultiLegTick,
+  evaluateStrategyReadiness,
   getMultiLegLiveMetrics,
+  getPresetLabel,
+  suggestStrategyRisk,
+  summarizeStrategyPayoff,
 } from "../utils/multiLegMock.js";
 
 const STORAGE_KEY = "multi-leg-mock-trades:v1";
+const SETTINGS_KEY = "multi-leg-mock-settings:v1";
+const DEFAULT_SETTINGS = { autoEntry: false, autoPreset: "bull-call", fillMode: "bidask" };
 
 function readStorage(key, fallback) {
   try {
@@ -29,13 +37,26 @@ export function useMultiLegMock({
   activeExpiry,
   rows = [],
   spot = 0,
+  atm = 0,
+  straddleInfo = null,
+  vix = null,
+  marketOpen = false,
+  sig = null,
   now = Date.now(),
 }) {
   const [trades, setTrades] = useState(() => readStorage(STORAGE_KEY, []));
+  const [autoSettings, setAutoSettings] = useState(() => ({
+    ...DEFAULT_SETTINGS,
+    ...readStorage(SETTINGS_KEY, {}),
+  }));
 
   useEffect(() => {
     writeStorage(STORAGE_KEY, trades);
   }, [trades]);
+
+  useEffect(() => {
+    writeStorage(SETTINGS_KEY, autoSettings);
+  }, [autoSettings]);
 
   const symbol = instrument?.symbol ?? null;
   const lotSize = instrument?.lot ?? 1;
@@ -85,8 +106,92 @@ export function useMultiLegMock({
     });
   }, [rows, spot, isMatchingMarket, now]);
 
+  // Live readiness evaluation for the configured auto-entry preset
+  const autoEvaluation = useMemo(() => {
+    const strikes = rows
+      .map((r) => r.strikePrice)
+      .filter((s) => Number.isFinite(s))
+      .sort((a, b) => a - b);
+    if (!strikes.length || !symbol) {
+      return {
+        legs: [],
+        preview: null,
+        suggestedRisk: { slRs: null, targetRs: null, ruleLabel: "" },
+        readiness: {
+          verdict: "AVOID",
+          canAutoEnter: false,
+          checks: [{ level: "fail", label: "No chain data", detail: "Waiting for strikes to load." }],
+          firstBlocker: "No chain data",
+        },
+        gate: { allowed: false, reason: "NO_DATA", label: "Waiting for option chain" },
+      };
+    }
+    const target = atm || spot || strikes[Math.floor(strikes.length / 2)];
+    const atmIdx = strikes.reduce(
+      (best, s, idx) => (Math.abs(s - target) < Math.abs(strikes[best] - target) ? idx : best),
+      0,
+    );
+    const legs = buildPresetLegs(autoSettings.autoPreset, strikes, atmIdx);
+    const preview = summarizeStrategyPayoff(legs, rows, strikes, spot, lotSize, autoSettings.fillMode);
+    const suggestedRisk = suggestStrategyRisk(preview, autoSettings.autoPreset);
+    const readiness = evaluateStrategyReadiness({
+      preset: autoSettings.autoPreset,
+      rows,
+      legs,
+      preview,
+      spot,
+      straddleInfo,
+      vix,
+      marketOpen,
+      sig,
+    });
+    const gate = canAutoEnterMultiLeg(trades, {
+      symbol,
+      expiry: activeExpiry || "Near",
+      preset: autoSettings.autoPreset,
+      now,
+    });
+    return { legs, preview, suggestedRisk, readiness, gate };
+  }, [rows, symbol, activeExpiry, atm, spot, lotSize, straddleInfo, vix, marketOpen, sig, autoSettings.autoPreset, autoSettings.fillMode, trades, now]);
+
+  // Auto-enter when enabled, all readiness checks pass (FAVORABLE), and gate allows
+  useEffect(() => {
+    if (!autoSettings.autoEntry || !marketOpen) return;
+    if (!autoEvaluation.readiness.canAutoEnter || !autoEvaluation.gate.allowed) return;
+    if (!autoEvaluation.legs.length) return;
+
+    const { legs, suggestedRisk, readiness } = autoEvaluation;
+    const preset = autoSettings.autoPreset;
+    const trade = createMultiLegTrade({
+      name: `${getPresetLabel(preset)} (Auto)`,
+      preset,
+      symbol,
+      expiry: activeExpiry || "Near",
+      lotSize,
+      spot,
+      legs,
+      rows,
+      fillMode: autoSettings.fillMode,
+      slRs: suggestedRisk.slRs,
+      targetRs: suggestedRisk.targetRs,
+      note: `AUTO · ${readiness.verdict}${suggestedRisk.ruleLabel ? ` · ${suggestedRisk.ruleLabel}` : ""}`,
+      isAuto: true,
+      now,
+    });
+    setTrades((prev) => {
+      const check = canAutoEnterMultiLeg(prev, {
+        symbol,
+        expiry: activeExpiry || "Near",
+        preset,
+        now,
+      });
+      if (!check.allowed) return prev;
+      return [trade, ...prev];
+    });
+  }, [autoSettings.autoEntry, autoSettings.autoPreset, autoSettings.fillMode, marketOpen, autoEvaluation, symbol, activeExpiry, lotSize, spot, rows, now]);
+
   const placeStrategyTrade = useCallback(
-    ({ name, preset = "custom", legs = [], fillMode = "bidask", slRs = null, targetRs = null, note = "" }) => {
+    ({ name, preset = "custom", legs = [], fillMode = "bidask", slRs = null, targetRs = null, note = "", isAuto = false }) => {
       if (!symbol || !legs.length) return false;
       const trade = createMultiLegTrade({
         name,
@@ -101,6 +206,7 @@ export function useMultiLegMock({
         slRs,
         targetRs,
         note,
+        isAuto,
         now: Date.now(),
       });
       setTrades((prev) => [trade, ...prev]);
@@ -183,6 +289,13 @@ export function useMultiLegMock({
     currentExpiry: activeExpiry,
     lotSize,
     crossSymbolOpenTrades,
+    autoSettings,
+    setAutoSettings,
+    autoStatus: {
+      readiness: autoEvaluation.readiness,
+      gate: autoEvaluation.gate,
+      suggestedRisk: autoEvaluation.suggestedRisk,
+    },
     placeStrategyTrade,
     closeTrade,
     closeAllOpen,

@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import {
   buildMultiLegCsvReport,
   buildPresetLegs,
+  canAutoEnterMultiLeg,
   closeMultiLegTrade,
   computeLegPnl,
   computeMultiLegStats,
   createMultiLegTrade,
   evaluateMultiLegTick,
+  evaluateStrategyReadiness,
   getMultiLegLiveMetrics,
   suggestStrategyRisk,
   summarizeStrategyPayoff,
@@ -179,4 +181,50 @@ test("suggestStrategyRisk auto-computes SL and Target per strategy type", () => 
   );
   assert.equal(ss.slRs, 10000);
   assert.equal(ss.targetRs, 4000);
+});
+
+test("evaluateStrategyReadiness and canAutoEnterMultiLeg gate auto-entries", () => {
+  const legs = [
+    { action: "BUY", side: "CE", strike: 24000, lots: 1 },
+    { action: "SELL", side: "CE", strike: 24200, lots: 1 },
+  ];
+  const goodRows = [
+    { strikePrice: 24000, CE: { lastPrice: 200, bidprice: 199.8, askPrice: 200.2 } },
+    { strikePrice: 24200, CE: { lastPrice: 90, bidprice: 89.8, askPrice: 90.2 } },
+  ];
+
+  const pass = evaluateStrategyReadiness({
+    preset: "bull-call",
+    rows: goodRows,
+    legs,
+    preview: { rrNum: 1.8, missingLegPrice: false },
+    spot: 24010,
+    marketOpen: true,
+    sig: { rawSignal: "BUY CALL", isLatched: false },
+  });
+  assert.equal(pass.verdict, "FAVORABLE");
+  assert.equal(pass.canAutoEnter, true);
+
+  const wrongSig = evaluateStrategyReadiness({
+    preset: "bull-call",
+    rows: goodRows,
+    legs,
+    preview: { rrNum: 1.8, missingLegPrice: false },
+    spot: 24010,
+    marketOpen: true,
+    sig: { rawSignal: "BUY PUT", isLatched: false },
+  });
+  assert.equal(wrongSig.canAutoEnter, false);
+  assert.equal(wrongSig.verdict, "AVOID");
+
+  // Cooldown & open-duplicate gates
+  const now = 1700000000000;
+  const openAuto = { symbol: "NIFTY", expiry: "31-DEC-2026", preset: "bull-call", status: "OPEN", isAuto: true, entryTime: now - 60_000 };
+  assert.equal(canAutoEnterMultiLeg([openAuto], { symbol: "NIFTY", expiry: "31-DEC-2026", preset: "bull-call", now }).allowed, false);
+
+  const recentClosed = { ...openAuto, status: "CLOSED", entryTime: now - 5 * 60_000 };
+  assert.equal(canAutoEnterMultiLeg([recentClosed], { symbol: "NIFTY", expiry: "31-DEC-2026", preset: "bull-call", now }).reason, "COOLDOWN");
+
+  const oldClosed = { ...openAuto, status: "CLOSED", entryTime: now - 40 * 60_000 };
+  assert.equal(canAutoEnterMultiLeg([oldClosed], { symbol: "NIFTY", expiry: "31-DEC-2026", preset: "bull-call", now }).allowed, true);
 });

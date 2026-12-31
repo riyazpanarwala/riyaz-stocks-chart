@@ -272,6 +272,11 @@ export default function App({ initialSymbol = null }) {
     activeExpiry,
     rows,
     spot: underlyingValue,
+    atm,
+    straddleInfo,
+    vix: rawData?.vix || null,
+    marketOpen: Boolean(mktStatus?.open && !error),
+    sig,
     now,
   });
 
