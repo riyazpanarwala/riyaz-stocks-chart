@@ -200,6 +200,13 @@ export function useMockTrading({
       now,
     });
 
+    // Reject entries where the live exit price (bid, else ltp) is already at or below optStop
+    // (prevents instant 0-second stop-outs caused by stale LTP or wide expiry-day bid-ask mismatch).
+    const liveExitRef = selection.quote?.bid > 0 ? selection.quote.bid : ltp;
+    if (!(liveExitRef > 0) || !(plan?.optStop > 0) || liveExitRef <= plan.optStop) {
+      return null;
+    }
+
     return {
       signalKey,
       symbol: instrument.symbol,

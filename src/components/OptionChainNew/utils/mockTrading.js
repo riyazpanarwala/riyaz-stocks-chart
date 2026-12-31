@@ -314,6 +314,10 @@ export function evaluateMockTradeTick(
   }
 ) {
   if (!trade || trade.status !== "OPEN") return trade;
+  // Never evaluate SL/targets on the exact same timestamp the trade was opened
+  if (Number.isFinite(trade.entryTime) && Number.isFinite(now) && now <= trade.entryTime) {
+    return trade;
+  }
 
   const isBull = trade.side === "CE";
   const hasOpt = isPlausibleOptionPrice(liveOptionPrice, trade.entryPrice, spot);

@@ -636,3 +636,37 @@ test("BREAKEVEN_TRAIL with minor negative slippage is counted as breakeven and e
   assert.equal(getAutoMockBlockStatus(mixed, { now: 16 * 60_000 }).reason, "COOLDOWN");
   assert.equal(getAutoMockBlockStatus(mixed, { now: 26 * 60_000, strength: 65 }).reason, "LOW_STRENGTH_AFTER_2_LOSSES");
 });
+
+test("evaluateMockTradeTick never closes on the exact same entryTime tick (prevents 0-second STOP_LOSS)", () => {
+  const trade = createMockTrade({
+    signalKey: "Chart 5m|SENSEX|31-DEC-2026|CE|81900|2026-12-31T09:10:00Z",
+    symbol: "SENSEX",
+    expiry: "31-DEC-2026",
+    side: "CE",
+    strike: 81900,
+    lotSize: 20,
+    lots: 1,
+    plan: {
+      entrySpot: 81972,
+      entryOptionPrice: 102.9,
+      spotStop: 81940,
+      spotTgt1: 82040,
+      spotTgt2: 82080,
+      optStop: 82,
+      optTgt1: 134,
+      optTgt2: 149,
+    },
+    now: 5000,
+  });
+
+  // Same timestamp as entry: must remain OPEN even if liveOptionPrice <= optStop
+  const sameTick = evaluateMockTradeTick(trade, { spot: 81948, liveOptionPrice: 81.5, now: 5000 });
+  assert.equal(sameTick.status, "OPEN");
+  assert.equal(sameTick.exitReason, null);
+
+  // Subsequent tick: closes normally on STOP_LOSS
+  const nextTick = evaluateMockTradeTick(trade, { spot: 81948, liveOptionPrice: 81.5, now: 6000 });
+  assert.equal(nextTick.status, "CLOSED");
+  assert.equal(nextTick.exitReason, "STOP_LOSS");
+  assert.equal(nextTick.exitPrice, 81.5);
+});
