@@ -12,6 +12,7 @@ import { playBreakoutChime } from "./utils/soundAlerts.js";
 import {
   sendBreakoutSignalTelegramAction,
   sendMockTradeTelegramAction,
+  sendOpenTradeSignalWarningTelegramAction,
 } from "../../app/actions/optionSignalTelegram.js";
 
 // ── Hooks ─────────────────────────────────────────────────────
@@ -339,6 +340,102 @@ export default function App({ initialSymbol = null }) {
       sendMockTradeTelegramAction(trade).catch(() => {});
     }
   }, [mockTrading.todayTrades]);
+
+  // ── Alert-only Telegram warnings when a strong/opposite signal appears during an OPEN mock trade ─
+  const sentOpenTradeWarningsRef = useRef(new Set());
+  useEffect(() => {
+    const openTrade = (mockTrading.todayTrades ?? []).find(
+      (t) => t?.status === "OPEN"
+        && t.symbol === instrument?.symbol
+        && (!activeExpiry || t.expiry === activeExpiry)
+    );
+    if (!openTrade) return;
+
+    const vRev = mockTrading.vReversal;
+    const vRevSig = vRev?.triggered
+      ? {
+          rawSignal: vRev.direction === 1 ? "BUY CALL" : "BUY PUT",
+          isLatched: false,
+          strength: vRev.strength,
+          triggerToken: vRev.triggerCandleTs,
+          reason: vRev.reason,
+        }
+      : null;
+
+    const candidates = signalMode === "all"
+      ? [
+          { label: "Chart 5m", s: chartSig },
+          { label: "Scalp 5m", s: scalpSig },
+          ...(vRevSig ? [{ label: "V-Reversal", s: vRevSig }] : []),
+        ]
+      : signalMode === "vshape"
+        ? (vRevSig ? [{ label: "V-Reversal", s: vRevSig }] : [])
+        : [
+            { label: signalMode === "scalp" ? "Scalp 5m" : "Chart 5m", s: sig },
+          ];
+
+    const openStrength = Number.isFinite(Number(openTrade.strength)) ? Number(openTrade.strength) : 0;
+
+    for (const { label, s } of candidates) {
+      if (!s || s.isLatched) continue;
+      if (s.rawSignal !== "BUY CALL" && s.rawSignal !== "BUY PUT") continue;
+      const newStrength = Number(s.strength);
+      if (!Number.isFinite(newStrength) || newStrength < 75) continue;
+
+      const newSide = s.rawSignal === "BUY CALL" ? "CE" : "PE";
+      const warningType = newSide !== openTrade.side
+        ? "OPPOSITE"
+        : newStrength >= openStrength + 10
+          ? "STRONGER"
+          : null;
+      if (!warningType) continue;
+
+      const triggerToken = s.triggerToken
+        ?? s.emaStrategy?.entry1m?.triggerCandleTs
+        ?? s.chartStrategy?.triggerCandleTs
+        ?? "na";
+      const key = `warn:${warningType}:${openTrade.id}:${label}:${newSide}:${triggerToken}`;
+      if (sentOpenTradeWarningsRef.current.has(key)) continue;
+      if (sentOpenTradeWarningsRef.current.size >= 200) {
+        sentOpenTradeWarningsRef.current.delete(sentOpenTradeWarningsRef.current.values().next().value);
+      }
+      sentOpenTradeWarningsRef.current.add(key);
+
+      sendOpenTradeSignalWarningTelegramAction({
+        warningType,
+        symbol: instrument?.symbol,
+        expiry: activeExpiry,
+        spot: underlyingValue,
+        openTrade: {
+          id: openTrade.id,
+          side: openTrade.side,
+          strike: openTrade.strike,
+          entryPrice: openTrade.entryPrice,
+          strength: openTrade.strength,
+          strategyLabel: openTrade.strategyLabel,
+          signalKey: openTrade.signalKey,
+        },
+        newSignal: {
+          strategyLabel: label,
+          side: newSide,
+          rawSignal: s.rawSignal,
+          strength: newStrength,
+          triggerToken,
+          reason: s.reason,
+        },
+      }).catch(() => {});
+    }
+  }, [
+    mockTrading.todayTrades,
+    mockTrading.vReversal,
+    sig,
+    chartSig,
+    scalpSig,
+    signalMode,
+    instrument?.symbol,
+    activeExpiry,
+    underlyingValue,
+  ]);
 
   // ── Handlers ─────────────────────────────────────────────
   const handleSymbolChange = useCallback((ins) => setInstrument(ins), []);

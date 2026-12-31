@@ -197,6 +197,114 @@ export async function sendMockTradeTelegramAction(trade) {
   return res;
 }
 
+function buildOpenTradeSignalWarningMessage({
+  warningType,
+  symbol,
+  expiry,
+  spot,
+  openTrade,
+  newSignal,
+}) {
+  const isOpposite = warningType === "OPPOSITE";
+  const header = isOpposite
+    ? "⚠️ OPPOSITE SIGNAL — CHECK OPEN TRADE"
+    : "💪 STRONGER SIGNAL (OPEN TRADE ACTIVE)";
+  const openStrategy = getMockTradeStrategyLabel(openTrade);
+  const openStrength = Number.isFinite(Number(openTrade?.strength))
+    ? `${Number(openTrade.strength)}%`
+    : "—";
+  const newStrength = Number.isFinite(Number(newSignal?.strength))
+    ? `${Number(newSignal.strength)}%`
+    : "—";
+  const istTime = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  }).format(new Date());
+
+  const lines = [
+    header,
+    `Instrument: ${symbol || "—"} | Expiry: ${expiry || "—"} | Spot: ${fmt(spot, 1)}`,
+    "",
+    `Open Trade: ${openTrade?.strike ?? "—"} ${openTrade?.side ?? ""}${openStrategy ? ` [${openStrategy}]` : ""}`.trim(),
+    `Entry: ₹${fmt(openTrade?.entryPrice)} | Strength: ${openStrength}`,
+    "",
+    `New Signal: ${newSignal?.rawSignal || "—"} [${newSignal?.strategyLabel || "—"}]`,
+    `New Strength: ${newStrength}`,
+  ];
+  if (newSignal?.reason) {
+    lines.push(`Reason: ${newSignal.reason}`);
+  }
+  lines.push(`Detected: ${istTime} IST`);
+  lines.push(
+    isOpposite
+      ? "Alert only — open trade was NOT auto-closed or flipped."
+      : "Alert only — open trade is still running (no 2nd mock trade opened)."
+  );
+  return lines.join("\n");
+}
+
+/**
+ * Server Action: sendOpenTradeSignalWarningTelegramAction
+ * Sends an alert-only Telegram warning when a fresh, high-conviction (>= 75%)
+ * opposite or stronger (+10%+) signal appears while a mock trade is already OPEN.
+ * Deduplicates by warningType + openTrade.id + strategy + side + triggerToken.
+ */
+export async function sendOpenTradeSignalWarningTelegramAction(payload) {
+  const warningType = payload?.warningType;
+  const openTrade = payload?.openTrade;
+  const newSignal = payload?.newSignal;
+  if (warningType !== "OPPOSITE" && warningType !== "STRONGER") {
+    return { sent: false, skipped: true, reason: "Invalid warning type." };
+  }
+  if (!openTrade?.id || !openTrade?.side || !newSignal?.side) {
+    return { sent: false, skipped: true, reason: "Incomplete warning payload." };
+  }
+  const newStrength = Number(newSignal.strength);
+  if (!Number.isFinite(newStrength) || newStrength < 75) {
+    return { sent: false, skipped: true, reason: "Below 75% strength threshold." };
+  }
+  if (warningType === "OPPOSITE" && openTrade.side === newSignal.side) {
+    return { sent: false, skipped: true, reason: "Signal is not opposite to open trade." };
+  }
+  if (warningType === "STRONGER") {
+    const openStrength = Number(openTrade.strength);
+    if (openTrade.side !== newSignal.side || newStrength < (Number.isFinite(openStrength) ? openStrength : 0) + 10) {
+      return { sent: false, skipped: true, reason: "Signal is not +10% stronger than open trade." };
+    }
+  }
+
+  const key = [
+    "warn",
+    warningType,
+    openTrade.id,
+    newSignal.strategyLabel || "",
+    newSignal.side,
+    newSignal.triggerToken || "na",
+  ].join(":");
+
+  if (sentKeys.has(key)) {
+    return { sent: false, skipped: true, duplicate: true };
+  }
+
+  const text = buildOpenTradeSignalWarningMessage(payload);
+  const res = await sendTelegramMessage(text);
+
+  if (res?.sent) {
+    if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
+      const oldest = sentKeys.values().next().value;
+      sentKeys.delete(oldest);
+    }
+    sentKeys.add(key);
+  }
+
+  return res;
+}
+
 function buildBreakoutSignalMessage({
   symbol,
   expiry,
