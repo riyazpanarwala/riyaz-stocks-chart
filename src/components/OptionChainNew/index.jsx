@@ -264,14 +264,15 @@ export default function App({ initialSymbol = null }) {
   });
 
   // ── 1-Click Shoonya Live Order Prompt + SL/Trail Manager ─
+  // Respect selected signalMode for new live-order candidates while keeping exit management active.
   const liveOrder = useShoonyaLiveOrder({
     instrument,
     activeExpiry,
     rows,
     spot: underlyingValue,
     atm,
-    sig,
-    breakoutSignals,
+    sig: signalMode === "vshape" ? null : sig,
+    breakoutSignals: signalMode === "vshape" ? [] : breakoutSignals,
     now,
   });
 
@@ -299,13 +300,30 @@ export default function App({ initialSymbol = null }) {
   // ── Telegram alert trigger for confirmed BUY CALL / BUY PUT (parallel per strategy) ─
   const sentTelegramKeysRef = useRef(new Set());
   useEffect(() => {
+    const vRev = mockTrading.vReversal;
+    const vRevSig = vRev?.triggered
+      ? {
+          rawSignal: vRev.direction === 1 ? "BUY CALL" : "BUY PUT",
+          contract: { strike: atm, side: vRev.side },
+          tradePlan: {
+            entrySpot: underlyingValue,
+            invalidationSpot: vRev.stopSpot,
+            targetSpot: vRev.target1Spot,
+            target2Spot: vRev.target2Spot,
+          },
+          chartStrategy: { triggerCandleTs: vRev.triggerCandleTs },
+          reason: vRev.reason,
+        }
+      : null;
+
     const candidates = signalMode === "all"
       ? [
           { label: "Chart 5m", s: chartSig },
           { label: "Scalp 5m", s: scalpSig },
+          ...(vRevSig ? [{ label: "V-Reversal", s: vRevSig }] : []),
         ]
       : signalMode === "vshape"
-        ? []
+        ? (vRevSig ? [{ label: "V-Reversal", s: vRevSig }] : [])
         : [
             { label: signalMode === "scalp" ? "Scalp 5m" : "Chart 5m", s: sig },
           ];
@@ -355,7 +373,7 @@ export default function App({ initialSymbol = null }) {
         reason: s.reason,
       }).catch(() => {});
     }
-  }, [sig, chartSig, scalpSig, signalMode, rows, atm, isIndex, instrument?.symbol, instrument?.lot, activeExpiry, underlyingValue]);
+  }, [sig, chartSig, scalpSig, mockTrading.vReversal, signalMode, rows, atm, isIndex, instrument?.symbol, instrument?.lot, activeExpiry, underlyingValue]);
 
   // ── Telegram alert trigger for newly opened mock trades ──
   const seenMockTradeIdsRef = useRef(null);

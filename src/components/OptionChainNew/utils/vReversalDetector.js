@@ -80,13 +80,18 @@ export function computePcrShift(snapshots = [], {
     .filter((s) => Number.isFinite(s.ts) && Number.isFinite(s.pcr) && s.pcr > 0 && s.ts <= now)
     .sort((a, b) => a.ts - b.ts);
 
-  const latestTs = valid.length ? valid[valid.length - 1].ts : now;
+  const latestTs = valid.length ? valid[valid.length - 1].ts : NaN;
   const latestPcr = Number.isFinite(Number(currentPcr)) && Number(currentPcr) > 0
     ? Number(currentPcr)
     : (valid.length ? valid[valid.length - 1].pcr : null);
 
-  if (!Number.isFinite(latestPcr) || valid.length === 0) {
+  if (!Number.isFinite(latestPcr) || valid.length === 0 || !Number.isFinite(latestTs)) {
     return { ok: false, currentPcr: latestPcr, prevPcr: null, delta: null, elapsedSec: null };
+  }
+
+  // Reject stale PCR endpoints rather than treating historical shifts as current confirmation
+  if (Number.isFinite(now) && now - latestTs > maxLookbackMs) {
+    return { ok: false, currentPcr: round(latestPcr, 3), prevPcr: null, delta: null, elapsedSec: null };
   }
 
   const windowStart = latestTs - maxLookbackMs;
@@ -172,14 +177,17 @@ export function evaluateVReversal({
   const curr = bars5m[bars5m.length - 1];
   const barDay = IST_DAY_FMT.format(curr.ts);
   const barTime = IST_TIME_FMT.format(curr.ts);
-  const inWindow = isCommodity || !cfg.startTimeIst || !cfg.endTimeIst
-    ? true
-    : (barTime >= cfg.startTimeIst && barTime <= cfg.endTimeIst);
+  const inWindow = isCommodity
+    ? barTime < "23:20"
+    : (!cfg.startTimeIst || !cfg.endTimeIst
+        ? true
+        : (barTime >= cfg.startTimeIst && barTime <= cfg.endTimeIst));
 
   if (!inWindow) {
+    const windowLabel = isCommodity ? "before 23:20 IST" : `${cfg.startTimeIst}–${cfg.endTimeIst} IST`;
     return empty(
       "OUTSIDE_WINDOW",
-      `Outside V-reversal window (${cfg.startTimeIst}–${cfg.endTimeIst} IST)`,
+      `Outside V-reversal window (${windowLabel})`,
       `Current 5m bar (${barTime} IST) is outside the V-reversal entry window.`,
       { triggerCandleTs: curr.date },
     );
@@ -317,7 +325,8 @@ export function evaluateVReversal({
   const rawStop = direction === 1
     ? Math.min(curr.low, swingWindow[swingWindow.length - 1].low)
     : Math.max(curr.high, swingWindow[swingWindow.length - 1].high);
-  const rawRisk = Math.abs(entryRef - rawStop);
+  // Use signed risk so an already-breached stop on the wrong side of live spot is rejected
+  const rawRisk = direction * (entryRef - rawStop);
   const { minRisk, maxRisk } = resolveRiskBounds(entryRef, { isIndex, isCommodity });
 
   if (!(rawRisk >= minRisk && rawRisk <= maxRisk)) {

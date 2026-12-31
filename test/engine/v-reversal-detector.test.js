@@ -220,6 +220,67 @@ test("evaluateVReversal blocks excessive stop distance via RISK_BOUNDS", () => {
   assert.equal(res.stage, "RISK_BOUNDS");
 });
 
+test("computePcrShift rejects stale PCR snapshots older than maxLookbackMs", () => {
+  const now = Date.parse("2026-12-31T08:00:00.000Z");
+  const staleSnapshots = [
+    { ts: now - 35 * 60_000, pcr: 0.94 },
+    { ts: now - 30 * 60_000, pcr: 1.05 },
+  ];
+  const shift = computePcrShift(staleSnapshots, { now });
+  assert.equal(shift.ok, false);
+  assert.equal(shift.delta, null);
+});
+
+test("evaluateVReversal rejects a stop that is on the wrong side of live spot", () => {
+  const candles5m = buildBullishReversalBars();
+  const lastBarMs = Date.parse(candles5m[candles5m.length - 1].date);
+  const now = lastBarMs + 5 * 60_000 + 10_000;
+  const snapshots = [
+    { ts: now - 5 * 60_000, pcr: 0.94 },
+    { ts: now - 5_000, pcr: 1.05 },
+  ];
+
+  // Live spot 81480 is already BELOW the reclaim stop (81540)
+  const res = evaluateVReversal({
+    candles5m,
+    snapshots,
+    spot: 81480,
+    pcr: 1.05,
+    now,
+    isIndex: true,
+  });
+  assert.equal(res.triggered, false);
+  assert.equal(res.stage, "RISK_BOUNDS");
+});
+
+test("evaluateVReversal rejects commodity entries at or after 23:20 IST square-off cutoff", () => {
+  const startIso = "2026-12-31T16:10:00.000Z"; // 21:40 IST -> 20th bar opens 23:15 IST
+  const specs = buildBullishReversalBars().map((b) => [b.open, b.high, b.low, b.close]);
+  const candles5m = make5mBars(specs, startIso);
+  // Push last bar to 23:20 IST (17:50 UTC)
+  candles5m[candles5m.length - 1] = {
+    ...candles5m[candles5m.length - 1],
+    date: "2026-12-31T17:50:00.000Z",
+  };
+  const now = Date.parse("2026-12-31T17:55:10.000Z");
+  const snapshots = [
+    { ts: now - 5 * 60_000, pcr: 0.94 },
+    { ts: now - 5_000, pcr: 1.05 },
+  ];
+
+  const res = evaluateVReversal({
+    candles5m,
+    snapshots,
+    spot: 81670,
+    pcr: 1.05,
+    now,
+    isIndex: false,
+    isCommodity: true,
+  });
+  assert.equal(res.triggered, false);
+  assert.equal(res.stage, "OUTSIDE_WINDOW");
+});
+
 test("replay of 2026-12-31 SENSEX OI log detects the V-shape recovery without false morning CE triggers", () => {
   const logPath = path.resolve("data/oi-logs/SENSEX/2026-12-31.jsonl");
   if (!fs.existsSync(logPath)) return;

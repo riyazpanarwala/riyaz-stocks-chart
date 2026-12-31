@@ -80,6 +80,7 @@ export function buildBreakoutPlan({
   minOptRiskPct = 0.12,
   maxOptRiskPct = 0.20,
   spotStopOverride = null,
+  exactSpotStop = false,
   signalPlan = null,
   roundTripCost = 0,
   now = Date.now(),
@@ -117,7 +118,7 @@ export function buildBreakoutPlan({
     ? (isBull ? spot - spotStopOverride : spotStopOverride - spot)
     : NaN;
   const spotRisk = Number.isFinite(overrideRisk) && overrideRisk > 0
-    ? Math.max(1, Math.round(Math.min(defaultSpotRisk, overrideRisk)))
+    ? Math.max(1, Math.round(exactSpotStop ? overrideRisk : Math.min(defaultSpotRisk, overrideRisk)))
     : defaultSpotRisk;
   const spotStop = isBull ? Math.round(spot - spotRisk) : Math.round(spot + spotRisk);
   const spotTgt1 = isBull ? Math.round(spot + spotRisk * 1.5) : Math.round(spot - spotRisk * 1.5);

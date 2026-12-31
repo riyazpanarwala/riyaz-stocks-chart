@@ -107,7 +107,7 @@ export function useMockTrading({
   }, [marketOpen, candles5m, snapshots, spot, pcr, now, instrument?.type]);
 
   // Derive current active signal & plan whenever a directional signal is generated
-  const activeSignalInfo = useMemo(() => {
+  const activeSignalCandidate = useMemo(() => {
     if (!marketOpen || !rows?.length || !(spot > 0)) return null;
     const allowBreakout = signalMode !== "vshape";
     const allowChart = signalMode === "all" || signalMode === "chart" || signalMode === "scalp" || signalMode === "both";
@@ -196,6 +196,7 @@ export function useMockTrading({
       minOptRiskPct,
       maxOptRiskPct,
       spotStopOverride,
+      exactSpotStop: Boolean(activeVReversal),
       signalPlan: matchingSignalPlan,
       now,
     });
@@ -204,7 +205,17 @@ export function useMockTrading({
     // (prevents instant 0-second stop-outs caused by stale LTP or wide expiry-day bid-ask mismatch).
     const liveExitRef = selection.quote?.bid > 0 ? selection.quote.bid : ltp;
     if (!(liveExitRef > 0) || !(plan?.optStop > 0) || liveExitRef <= plan.optStop) {
-      return null;
+      return {
+        rejected: true,
+        rejectCode: "STOP_ALREADY_BREACHED",
+        rejectLabel: `Live bid (₹${liveExitRef > 0 ? liveExitRef.toFixed(1) : "0"}) ≤ optStop (₹${plan?.optStop ?? 0})`,
+        rejectDetail: `Skipped ${instrument.symbol} ${recommendedStrike} ${side}: live exit price is already at or below stop-loss.`,
+        signalKey,
+        symbol: instrument.symbol,
+        expiry: activeExpiry ?? "Near",
+        side,
+        strike: recommendedStrike,
+      };
     }
 
     return {
@@ -221,6 +232,10 @@ export function useMockTrading({
       plan,
     };
   }, [rows, spot, atm, sig, breakoutSignals, vReversal, signalMode, instrument, activeExpiry, marketOpen, now]);
+
+  // Expose only non-rejected signal plans as actionable activeSignalInfo
+  const activeSignalRejection = activeSignalCandidate?.rejected ? activeSignalCandidate : null;
+  const activeSignalInfo = activeSignalCandidate?.rejected ? null : activeSignalCandidate;
 
   const autoMockStatus = useMemo(
     () => getAutoMockBlockStatus(trades, { now, strength: activeSignalInfo?.strength, overridePause: pauseOverride }),
@@ -484,6 +499,14 @@ export function useMockTrading({
       if (!selection) {
         return { code: "NO_STRIKE", label: "No valid option strike", detail: "Could not select an active ITM/ATM contract for this signal.", tone: "warn" };
       }
+      if (activeSignalRejection) {
+        return {
+          code: activeSignalRejection.rejectCode,
+          label: activeSignalRejection.rejectLabel,
+          detail: activeSignalRejection.rejectDetail,
+          tone: "danger",
+        };
+      }
       if (!selection.quote?.valid) {
         const spread = Number.isFinite(selection.quote?.spreadPct) ? `${selection.quote.spreadPct.toFixed(1)}%` : "missing bid/ask";
         return {
@@ -524,7 +547,7 @@ export function useMockTrading({
     }
 
     return null;
-  }, [autoMock, marketOpen, rows, spot, atm, sig, breakoutSignals, vReversal, signalMode, instrument, autoMockStatus, activeSignalInfo, now]);
+  }, [autoMock, marketOpen, rows, spot, atm, sig, breakoutSignals, vReversal, signalMode, instrument, autoMockStatus, activeSignalInfo, activeSignalRejection, now]);
 
   const dailySummaries = useMemo(() => {
     const dates = listLedgerDates(todayDateKey);
@@ -562,6 +585,7 @@ export function useMockTrading({
     lots,
     setLots,
     activeSignalInfo,
+    vReversal,
     autoMockStatus,
     noTradeDiagnostic,
     crossSymbolOpenTrades,

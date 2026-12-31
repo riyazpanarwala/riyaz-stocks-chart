@@ -319,10 +319,7 @@ export function evaluateMockTradeTick(
   }
 ) {
   if (!trade || trade.status !== "OPEN") return trade;
-  // Never evaluate SL/targets on the exact same timestamp the trade was opened
-  if (Number.isFinite(trade.entryTime) && Number.isFinite(now) && now <= trade.entryTime) {
-    return trade;
-  }
+  const isEntryTick = Number.isFinite(trade.entryTime) && Number.isFinite(now) && now <= trade.entryTime;
 
   const isBull = trade.side === "CE";
   const hasOpt = isPlausibleOptionPrice(liveOptionPrice, trade.entryPrice, spot);
@@ -506,7 +503,7 @@ export function evaluateMockTradeTick(
       const hitSl = hasOpt
         ? liveOptionPrice <= next.optStop
         : (hasSpot && (isBull ? spot <= next.spotStop : spot >= next.spotStop));
-      if (hitSl) {
+      if (hitSl && !isEntryTick) {
         return closeMockTradeManually(next, {
           spot,
           liveOptionPrice: hasOpt ? liveOptionPrice : next.optStop,
@@ -653,10 +650,15 @@ export function computeMockStats(trades = [], livePricesById = {}) {
         wins += 1;
         grossWinRs += pnl;
         if (bucket) bucket.wins += 1;
-      } else if (pnl < 0 && !isBreakevenExit(t)) {
-        losses += 1;
+      } else if (pnl < 0) {
+        // Keep slipped negative BREAKEVEN_TRAIL P&L in grossLossRs so profitFactor stays accurate
         grossLossRs += Math.abs(pnl);
-        if (bucket) bucket.losses += 1;
+        if (isBreakevenExit(t)) {
+          breakeven += 1;
+        } else {
+          losses += 1;
+          if (bucket) bucket.losses += 1;
+        }
       } else {
         breakeven += 1;
       }

@@ -632,9 +632,23 @@ test("BREAKEVEN_TRAIL with minor negative slippage is counted as breakeven and e
       }),
       { spot: 81630, liveOptionPrice: 185, reason: "STOP_LOSS", now: ts + 500 }
     );
-  const mixed = [makeStopLoss("SL1", 1000), beTrades[0], makeStopLoss("SL2", 5000)];
+  const mixed = [makeStopLoss("SL1", 1000), beTrades[1], makeStopLoss("SL2", 5000)];
   assert.equal(getAutoMockBlockStatus(mixed, { now: 16 * 60_000 }).reason, "COOLDOWN");
   assert.equal(getAutoMockBlockStatus(mixed, { now: 26 * 60_000, strength: 65 }).reason, "LOW_STRENGTH_AFTER_2_LOSSES");
+
+  // Slipped negative BREAKEVEN_TRAIL stays in grossLossRs so profitFactor is never distorted to Infinity
+  const smallWin = closeMockTradeManually(
+    createMockTrade({
+      signalKey: "WIN_PF", symbol: "SENSEX", expiry: "31-DEC-2026", side: "PE", strike: 81700,
+      lotSize: 20, lots: 1, plan: samplePlan, strength: 70, now: 6000,
+    }),
+    { spot: 81500, liveOptionPrice: 200.5, reason: "TARGET_2", now: 7000 } // +₹10
+  );
+  const pfStats = computeMockStats([beTrades[0], smallWin]); // -₹14 + ₹10 = -₹4
+  assert.equal(pfStats.losses, 0);
+  assert.equal(pfStats.breakeven, 1);
+  assert.equal(pfStats.wins, 1);
+  assert.equal(pfStats.profitFactor, 0.71);
 });
 
 test("evaluateMockTradeTick never closes on the exact same entryTime tick (prevents 0-second STOP_LOSS)", () => {
@@ -659,10 +673,15 @@ test("evaluateMockTradeTick never closes on the exact same entryTime tick (preve
     now: 5000,
   });
 
-  // Same timestamp as entry: must remain OPEN even if liveOptionPrice <= optStop
+  // Same timestamp as entry: must remain OPEN on SL, while still allowing favorable ticks to arm locks
   const sameTick = evaluateMockTradeTick(trade, { spot: 81948, liveOptionPrice: 81.5, now: 5000 });
   assert.equal(sameTick.status, "OPEN");
   assert.equal(sameTick.exitReason, null);
+
+  const sameTickFav = evaluateMockTradeTick(trade, { spot: 82010, liveOptionPrice: 125, now: 5000 });
+  assert.equal(sameTickFav.status, "OPEN");
+  assert.equal(sameTickFav.beLocked, true);
+  assert.equal(sameTickFav.trailingStop, 102.9);
 
   // Subsequent tick: closes normally on STOP_LOSS
   const nextTick = evaluateMockTradeTick(trade, { spot: 81948, liveOptionPrice: 81.5, now: 6000 });
