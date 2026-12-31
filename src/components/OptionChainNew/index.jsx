@@ -130,7 +130,7 @@ export default function App({ initialSymbol = null }) {
   const [instrument,     setInstrument]     = useState(() => initialSymbol ?? FO_LIST[0]);
   const [scalpMode,      setScalpMode]      = useState(false);
   const [signalInterval, setSignalInterval] = useState(5);
-  const [signalMode,     setSignalMode]     = useState("both");
+  const [signalMode,     setSignalMode]     = useState("all");
   const [activeTab,      setActiveTab]      = useState("oi");
   const [selectedExpiry, setSelectedExpiry] = useState(null);
   const [premiumSelection, setPremiumSelection] = useState(null);
@@ -253,8 +253,12 @@ export default function App({ initialSymbol = null }) {
     rows,
     spot: underlyingValue,
     atm,
+    pcr,
     sig,
     breakoutSignals,
+    candles5m,
+    snapshots,
+    signalMode,
     marketOpen: Boolean(mktStatus?.open && !error),
     now,
   });
@@ -295,14 +299,16 @@ export default function App({ initialSymbol = null }) {
   // ── Telegram alert trigger for confirmed BUY CALL / BUY PUT (parallel per strategy) ─
   const sentTelegramKeysRef = useRef(new Set());
   useEffect(() => {
-    const candidates = signalMode === "both"
+    const candidates = signalMode === "all"
       ? [
           { label: "Chart 5m", s: chartSig },
           { label: "Scalp 5m", s: scalpSig },
         ]
-      : [
-          { label: signalMode === "scalp" ? "Scalp 5m" : "Chart 5m", s: sig },
-        ];
+      : signalMode === "vshape"
+        ? []
+        : [
+            { label: signalMode === "scalp" ? "Scalp 5m" : "Chart 5m", s: sig },
+          ];
 
     const pitch = strikePitch(rows, underlyingValue) || (isIndex ? 50 : 10);
     for (const { label, s } of candidates) {
@@ -461,19 +467,20 @@ export default function App({ initialSymbol = null }) {
               })}
             </div>
 
-            {/* Strategy Mode Toggle: Both (parallel) vs Chart 5m vs Scalp 5m */}
+            {/* Strategy Mode Toggle: All (parallel) vs Chart 5m vs Scalp 5m vs V-Shape */}
             <div
-              title="Strategy mode: Both runs Chart 5m and Scalp 5m in parallel and tags Telegram/mock trades by strategy"
+              title="Strategy mode: All runs Chart 5m, Scalp 5m, and V-Shape in parallel and tags Telegram/mock trades by strategy"
               style={{
                 display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
-                border: `1px solid ${signalMode === "both" ? C.green : signalMode === "chart" ? "#2dd4bf" : C.yellow}`,
+                border: `1px solid ${signalMode === "all" ? C.green : signalMode === "chart" ? "#2dd4bf" : signalMode === "vshape" ? C.purple : C.yellow}`,
                 borderRadius: 7, padding: 2, background: C.surface,
               }}
             >
               {[
-                { id: "both", label: "Both", activeBg: "#0d2a16", activeColor: C.green },
+                { id: "all", label: "All", activeBg: "#0d2a16", activeColor: C.green },
                 { id: "chart", label: "Chart 5m", activeBg: "#0d2b24", activeColor: "#2dd4bf" },
                 { id: "scalp", label: "Scalp 5m", activeBg: "#2e240b", activeColor: C.yellow },
+                { id: "vshape", label: "V-Shape", activeBg: "#241336", activeColor: C.purple },
               ].map((m) => {
                 const active = signalMode === m.id;
                 return (

@@ -202,7 +202,7 @@ export function useChainDerived({ rawData, prevRawData, isIndex, isCommodity = f
   const sig = useMemo(() => {
     if (signalMode === "scalp") return scalpSig;
     if (signalMode === "chart") return chartSig;
-    // "both" parallel mode: pick active BUY CALL / BUY PUT (prefer fresh signal, then chartSig on tie)
+    // "all" parallel mode: pick active BUY CALL / BUY PUT (prefer fresh signal, then chartSig on tie)
     const chartActive = chartSig?.rawSignal === "BUY CALL" || chartSig?.rawSignal === "BUY PUT";
     const scalpActive = scalpSig?.rawSignal === "BUY CALL" || scalpSig?.rawSignal === "BUY PUT";
     const confluence = chartActive && scalpActive && chartSig.rawSignal === scalpSig.rawSignal

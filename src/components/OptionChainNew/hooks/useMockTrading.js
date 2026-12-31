@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { strikePitch } from "../utils/parsers.js";
 import { liquidQuote } from "../utils/tradeRules.js";
 import { resolveLockedPlan, selectRecommendedOption } from "../utils/breakoutPlan.js";
+import { evaluateVReversal, V_REVERSAL_CONFIG } from "../utils/vReversalDetector.js";
+import { marketTimestamp } from "../utils/tradeRules.js";
 import {
   canAutoEnterMockTrade,
   closeMockTradeManually,
@@ -51,8 +53,12 @@ export function useMockTrading({
   rows = [],
   spot = 0,
   atm = 0,
+  pcr = null,
   sig = null,
   breakoutSignals = [],
+  candles5m = [],
+  snapshots = [],
+  signalMode = "all",
   marketOpen = true,
   now = Date.now(),
 }) {
@@ -80,21 +86,62 @@ export function useMockTrading({
     writeStorage(ledgerKey, trades);
   }, [ledgerKey, trades]);
 
+  // Evaluate V-shape reversal detector separately from Chart 5m pullback rules
+  const vReversal = useMemo(() => {
+    if (!marketOpen || !candles5m?.length || !(spot > 0)) return null;
+    const result = evaluateVReversal({
+      candles5m,
+      snapshots,
+      spot,
+      pcr,
+      now,
+      isIndex: instrument?.type === "index",
+      isCommodity: instrument?.type === "commodity",
+    });
+    if (!result?.triggered) return result;
+    const ts = marketTimestamp(result.triggerCandleTs);
+    if (!Number.isFinite(ts) || now - ts > V_REVERSAL_CONFIG.maxCandleAgeMs) {
+      return { ...result, triggered: false, stage: "STALE", blocker: "V-reversal trigger bar is older than 10m" };
+    }
+    return result;
+  }, [marketOpen, candles5m, snapshots, spot, pcr, now, instrument?.type]);
+
   // Derive current active signal & plan whenever a directional signal is generated
   const activeSignalInfo = useMemo(() => {
     if (!marketOpen || !rows?.length || !(spot > 0)) return null;
+    const allowBreakout = signalMode !== "vshape";
+    const allowChart = signalMode === "all" || signalMode === "chart" || signalMode === "scalp" || signalMode === "both";
+    const allowVReversal = signalMode === "all" || signalMode === "vshape" || signalMode === "both";
+
     // Only BULLISH_BREAKOUT / BEARISH_BREAKDOWN (strength 85) confirm a level breakout;
     // BULLISH_MOMENTUM / BEARISH_MOMENTUM are always emitted at strength 60 (non-confirming).
-    const activeBreakout = breakoutSignals.find(
-      (s) => (s.strength ?? 0) >= 65 && ["BULLISH_BREAKOUT", "BEARISH_BREAKDOWN"].includes(s.type)
-    );
+    const activeBreakout = allowBreakout
+      ? breakoutSignals.find(
+          (s) => (s.strength ?? 0) >= 65 && ["BULLISH_BREAKOUT", "BEARISH_BREAKDOWN"].includes(s.type)
+        )
+      : null;
+    const hasChartDirectional = allowChart && !activeBreakout && !sig?.isLatched && (sig?.rawSignal === "BUY CALL" || sig?.rawSignal === "BUY PUT") && (sig?.strength ?? 0) >= 65;
+    const activeVReversal = allowVReversal && !activeBreakout && !hasChartDirectional && vReversal?.triggered ? vReversal : null;
+
     const pitch = strikePitch(rows, spot) || (instrument?.type === "index" ? 50 : 10);
-    const isBull = activeBreakout ? activeBreakout.type.includes("BULLISH") : (!sig?.isLatched && sig?.rawSignal === "BUY CALL");
-    const isBear = activeBreakout ? activeBreakout.type.includes("BEARISH") : (!sig?.isLatched && sig?.rawSignal === "BUY PUT");
+    const isBull = activeBreakout
+      ? activeBreakout.type.includes("BULLISH")
+      : activeVReversal
+        ? activeVReversal.direction === 1
+        : (allowChart && !sig?.isLatched && sig?.rawSignal === "BUY CALL");
+    const isBear = activeBreakout
+      ? activeBreakout.type.includes("BEARISH")
+      : activeVReversal
+        ? activeVReversal.direction === -1
+        : (allowChart && !sig?.isLatched && sig?.rawSignal === "BUY PUT");
     if (!isBull && !isBear) return null;
 
-    const strength = activeBreakout ? activeBreakout.strength : (sig?.strength ?? 0);
-    if (!activeBreakout && strength < 65) return null;
+    const strength = activeBreakout
+      ? activeBreakout.strength
+      : activeVReversal
+        ? activeVReversal.strength
+        : (sig?.strength ?? 0);
+    if (!activeBreakout && !activeVReversal && strength < 65) return null;
 
     const selection = selectRecommendedOption({
       rows,
@@ -108,28 +155,33 @@ export function useMockTrading({
     if (!selection || !selection.quote?.valid) return null;
 
     const { strike: recommendedStrike, side, ltp, ask, estDelta } = selection;
-    const isScalp = sig?.emaStrategy?.mode === "scalp";
+    const isScalp = !activeBreakout && !activeVReversal && sig?.emaStrategy?.mode === "scalp";
     const strategyLabel = activeBreakout
       ? "Breakout"
-      : sig?.chartStrategy
-        ? "Chart 5m"
-        : isScalp
-          ? "Scalp 5m"
-          : (sig?.strategyLabel ?? "Directional");
+      : activeVReversal
+        ? "V-Reversal"
+        : sig?.chartStrategy
+          ? "Chart 5m"
+          : isScalp
+            ? "Scalp 5m"
+            : (sig?.strategyLabel ?? "Directional");
     const triggerToken = activeBreakout?.id
+      ?? activeVReversal?.triggerCandleTs
       ?? sig?.emaStrategy?.entry1m?.triggerCandleTs
       ?? sig?.chartStrategy?.triggerCandleTs
       ?? "";
     const signalKey = `${strategyLabel}|${instrument.symbol}|${activeExpiry ?? "near"}|${side}|${recommendedStrike}${triggerToken ? `|${triggerToken}` : ""}`;
     const minOptRiskPct = isScalp ? 0.16 : 0.12;
     const maxOptRiskPct = 0.20;
-    const spotStopOverride = !activeBreakout && Number.isFinite(sig?.tradePlan?.invalidationSpot)
-      ? sig.tradePlan.invalidationSpot
-      : null;
+    const spotStopOverride = activeVReversal && Number.isFinite(activeVReversal.stopSpot)
+      ? activeVReversal.stopSpot
+      : (!activeBreakout && Number.isFinite(sig?.tradePlan?.invalidationSpot)
+        ? sig.tradePlan.invalidationSpot
+        : null);
     // Only reuse sig.tradePlan's option prices verbatim when the selected strike matches sig.contract.strike;
     // otherwise (e.g. 1-ITM selected while sig.tradePlan is ATM) price SL/T1/T2 off the selected strike's own ask/ltp.
     const matchingSignalPlan =
-      !activeBreakout && sig?.contract?.strike === recommendedStrike
+      !activeBreakout && !activeVReversal && sig?.contract?.strike === recommendedStrike
         ? (sig?.tradePlan ?? null)
         : null;
     const plan = resolveLockedPlan(null, {
@@ -157,10 +209,11 @@ export function useMockTrading({
       lotSize: instrument.lot ?? 1,
       strength,
       strategyLabel,
-      triggerTitle: activeBreakout?.title ?? `[${strategyLabel}] ${sig?.reason ?? "Directional Signal"}`,
+      triggerTitle: activeBreakout?.title
+        ?? (activeVReversal ? `[V-Reversal] ${activeVReversal.reason}` : `[${strategyLabel}] ${sig?.reason ?? "Directional Signal"}`),
       plan,
     };
-  }, [rows, spot, atm, sig, breakoutSignals, instrument, activeExpiry, marketOpen, now]);
+  }, [rows, spot, atm, sig, breakoutSignals, vReversal, signalMode, instrument, activeExpiry, marketOpen, now]);
 
   const autoMockStatus = useMemo(
     () => getAutoMockBlockStatus(trades, { now, strength: activeSignalInfo?.strength, overridePause: pauseOverride }),
@@ -366,27 +419,46 @@ export function useMockTrading({
       };
     }
 
-    const activeBreakout = breakoutSignals.find(
-      (s) => (s.strength ?? 0) >= 65 && ["BULLISH_BREAKOUT", "BEARISH_BREAKDOWN"].includes(s.type)
-    );
-    const hasFreshDirectional = Boolean(activeBreakout) || (!sig?.isLatched && (sig?.rawSignal === "BUY CALL" || sig?.rawSignal === "BUY PUT"));
+    const allowBreakout = signalMode !== "vshape";
+    const allowChart = signalMode === "all" || signalMode === "chart" || signalMode === "scalp" || signalMode === "both";
+    const allowVReversal = signalMode === "all" || signalMode === "vshape" || signalMode === "both";
+
+    const activeBreakout = allowBreakout
+      ? breakoutSignals.find(
+          (s) => (s.strength ?? 0) >= 65 && ["BULLISH_BREAKOUT", "BEARISH_BREAKDOWN"].includes(s.type)
+        )
+      : null;
+    const hasFreshDirectional = Boolean(activeBreakout)
+      || Boolean(allowVReversal && vReversal?.triggered)
+      || Boolean(allowChart && !sig?.isLatched && (sig?.rawSignal === "BUY CALL" || sig?.rawSignal === "BUY PUT"));
     if (!hasFreshDirectional) {
-      if (sig?.isLatched && (sig?.rawSignal === "BUY CALL" || sig?.rawSignal === "BUY PUT")) {
+      if (signalMode === "vshape") {
+        return {
+          code: vReversal?.stage ?? "NO_SIGNAL",
+          label: "No V-Shape signal",
+          detail: vReversal?.blocker ?? vReversal?.reason ?? "Waiting for 5m reclaim across EMA 9/15 + PCR shift confirmation.",
+          tone: vReversal?.stage === "WAITING_PCR" ? "warn" : "muted",
+        };
+      }
+      if (allowChart && sig?.isLatched && (sig?.rawSignal === "BUY CALL" || sig?.rawSignal === "BUY PUT")) {
         return { code: "LATCHED_ONLY", label: "Signal latched (not fresh)", detail: "Waiting for a fresh trigger candle before entering.", tone: "warn" };
       }
       const modeLabel = sig?.emaStrategy?.mode === "scalp"
         ? "Scalp 5m"
         : "Chart 5m";
+      const vHint = allowVReversal && (vReversal?.stage === "WAITING_PCR" || vReversal?.stage === "RISK_BOUNDS")
+        ? ` · V-Reversal: ${vReversal.blocker}`
+        : "";
       return {
         code: "NO_SIGNAL",
         label: `No ${modeLabel} signal`,
-        detail: sig?.reason ?? "Waiting for trend alignment and entry candle confirmation.",
+        detail: `${sig?.reason ?? "Waiting for trend alignment and entry candle confirmation."}${vHint}`,
         tone: "muted",
       };
     }
 
-    const strength = activeBreakout ? activeBreakout.strength : (sig?.strength ?? 0);
-    if (!activeBreakout && strength < 65) {
+    const strength = activeBreakout ? activeBreakout.strength : (vReversal?.triggered ? vReversal.strength : (sig?.strength ?? 0));
+    if (!activeBreakout && !vReversal?.triggered && strength < 65) {
       return {
         code: "LOW_STRENGTH",
         label: `Signal strength ${strength}% (< 65%)`,
@@ -397,8 +469,8 @@ export function useMockTrading({
 
     if (!activeSignalInfo) {
       const pitch = strikePitch(rows, spot) || (instrument?.type === "index" ? 50 : 10);
-      const isBull = activeBreakout ? activeBreakout.type.includes("BULLISH") : sig?.rawSignal === "BUY CALL";
-      const isBear = activeBreakout ? activeBreakout.type.includes("BEARISH") : sig?.rawSignal === "BUY PUT";
+      const isBull = activeBreakout ? activeBreakout.type.includes("BULLISH") : (vReversal?.triggered ? vReversal.direction === 1 : sig?.rawSignal === "BUY CALL");
+      const isBear = activeBreakout ? activeBreakout.type.includes("BEARISH") : (vReversal?.triggered ? vReversal.direction === -1 : sig?.rawSignal === "BUY PUT");
       const selection = selectRecommendedOption({
         rows, atm, pitch, isBull, isBear, activeBreakout, lotSize: instrument?.lot ?? 1,
       });
@@ -445,7 +517,7 @@ export function useMockTrading({
     }
 
     return null;
-  }, [autoMock, marketOpen, rows, spot, atm, sig, breakoutSignals, instrument, autoMockStatus, activeSignalInfo, now]);
+  }, [autoMock, marketOpen, rows, spot, atm, sig, breakoutSignals, vReversal, signalMode, instrument, autoMockStatus, activeSignalInfo, now]);
 
   const dailySummaries = useMemo(() => {
     const dates = listLedgerDates(todayDateKey);
