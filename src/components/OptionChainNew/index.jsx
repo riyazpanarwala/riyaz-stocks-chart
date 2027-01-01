@@ -8,13 +8,11 @@ import { AnimatePresence, motion } from "framer-motion";
 import { C } from "./constants.js";
 import FO_LIST from "./FOlist.js";
 import { pcrLabel } from "./utils/formatters.js";
-import { selectRecommendedOption } from "./utils/breakoutPlan.js";
-import { strikePitch } from "./utils/parsers.js";
 import { playBreakoutChime } from "./utils/soundAlerts.js";
 import {
   sendBreakoutSignalTelegramAction,
   sendMockTradeTelegramAction,
-  sendOptionBuySignalTelegramAction,
+  sendOpenTradeSignalWarningTelegramAction,
 } from "../../app/actions/optionSignalTelegram.js";
 
 // ── Hooks ─────────────────────────────────────────────────────
@@ -23,6 +21,7 @@ import { useChainDerived }    from "./hooks/useChainDerived.js";
 import { useSnapshotHistory } from "./hooks/useSnapshotHistory.js";
 import { useSignalCandles } from "./hooks/useSignalCandles.js";
 import { useMockTrading } from "./hooks/useMockTrading.js";
+import { useMultiLegMock } from "./hooks/useMultiLegMock.js";
 import { useShoonyaLiveOrder } from "./hooks/useShoonyaLiveOrder.js";
 import { PositionPanel } from "./ui/PositionPanel.jsx";
 
@@ -45,6 +44,7 @@ import { CallPutDiffTable }   from "./ui/CallPutDiffTable.jsx";
 import { ExpiryGammaWatch } from "./ui/ExpiryGammaWatch.jsx";
 import { IVChangeTracker, OITimeline } from "./ui/ChainHistoryPanels.jsx";
 import { MockTradingPanel } from "./ui/MockTradingPanel.jsx";
+import { MultiLegMockPanel } from "./ui/MultiLegMockPanel.jsx";
 import { OrderConfirmModal } from "./ui/OrderConfirmModal.jsx";
 import { PayoffBuilder } from "./ui/PayoffBuilder.jsx";
 import OptionPremiumChart from "./ui/OptionPremiumChart.jsx";
@@ -132,6 +132,7 @@ export default function App({ initialSymbol = null }) {
   const [signalInterval, setSignalInterval] = useState(5);
   const [signalMode,     setSignalMode]     = useState("all");
   const [activeTab,      setActiveTab]      = useState("oi");
+  const [pendingMultiLeg, setPendingMultiLeg] = useState(null);
   const [selectedExpiry, setSelectedExpiry] = useState(null);
   const [premiumSelection, setPremiumSelection] = useState(null);
   const isInitializedRef = useRef(false);
@@ -263,6 +264,38 @@ export default function App({ initialSymbol = null }) {
     now,
   });
 
+  // ── Multi-Leg Strategy Mock Trading Engine ───────────────
+  const snapshotExpiry = error || !rawData
+    ? null
+    : (isIndex || rawData.source === "shoonya"
+        ? (rawData.sourceExpiry ?? rawData.expiry ?? null)
+        : (rawData.sourceExpiry ?? activeExpiry ?? null));
+
+  const multiLegMock = useMultiLegMock({
+    instrument,
+    activeExpiry,
+    snapshotSymbol: error ? null : (rawData?.sourceSymbol ?? null),
+    snapshotExpiry,
+    snapshotTimestamp: error ? null : (rawData?.timestamp ?? null),
+    rows,
+    spot: underlyingValue,
+    atm,
+    straddleInfo,
+    vix: rawData?.vix || null,
+    marketOpen: Boolean(mktStatus?.open && !error),
+    sig,
+    now,
+  });
+
+  const handleSendPayoffToMock = useCallback((payload) => {
+    setPendingMultiLeg(payload);
+    setActiveTab("multiLegMock");
+  }, []);
+
+  const clearPendingMultiLeg = useCallback(() => {
+    setPendingMultiLeg(null);
+  }, []);
+
   // ── 1-Click Shoonya Live Order Prompt + SL/Trail Manager ─
   // Respect selected signalMode for new live-order candidates while keeping exit management active.
   const liveOrder = useShoonyaLiveOrder({
@@ -297,21 +330,44 @@ export default function App({ initialSymbol = null }) {
     }
   }, [breakoutSignals, soundEnabled, instrument?.symbol, activeExpiry, underlyingValue]);
 
-  // ── Telegram alert trigger for confirmed BUY CALL / BUY PUT (parallel per strategy) ─
-  const sentTelegramKeysRef = useRef(new Set());
+  // ── Telegram alert trigger for BUY CALL / BUY PUT when a mock trade opens (breakouts handled above) ─
+  const seenMockTradeIdsRef = useRef(null);
   useEffect(() => {
+    const todayTrades = mockTrading.todayTrades ?? [];
+    if (seenMockTradeIdsRef.current === null) {
+      // Seed with already-persisted trades on initial mount so reloads don't re-alert
+      seenMockTradeIdsRef.current = new Set(todayTrades.map((t) => t.id));
+      return;
+    }
+    for (const trade of todayTrades) {
+      if (!trade?.id || seenMockTradeIdsRef.current.has(trade.id)) continue;
+      seenMockTradeIdsRef.current.add(trade.id);
+      if (trade.status !== "OPEN") continue;
+      const isBreakout = String(trade.strategyLabel || "").trim().toLowerCase() === "breakout"
+        || String(trade.signalKey || "").startsWith("Breakout|");
+      if (isBreakout) continue;
+      sendMockTradeTelegramAction(trade).catch(() => {});
+    }
+  }, [mockTrading.todayTrades]);
+
+  // ── Alert-only Telegram warnings when a strong/opposite signal appears during an OPEN mock trade ─
+  const sentOpenTradeWarningsRef = useRef(new Set());
+  const inFlightOpenTradeWarningsRef = useRef(new Set());
+  useEffect(() => {
+    const openTrade = (mockTrading.todayTrades ?? []).find(
+      (t) => t?.status === "OPEN"
+        && t.symbol === instrument?.symbol
+        && (!activeExpiry || t.expiry === activeExpiry)
+    );
+    if (!openTrade) return;
+
     const vRev = mockTrading.vReversal;
     const vRevSig = vRev?.triggered
       ? {
           rawSignal: vRev.direction === 1 ? "BUY CALL" : "BUY PUT",
-          contract: { strike: atm, side: vRev.side },
-          tradePlan: {
-            entrySpot: underlyingValue,
-            invalidationSpot: vRev.stopSpot,
-            targetSpot: vRev.target1Spot,
-            target2Spot: vRev.target2Spot,
-          },
-          chartStrategy: { triggerCandleTs: vRev.triggerCandleTs },
+          isLatched: false,
+          strength: vRev.strength,
+          triggerToken: vRev.triggerCandleTs,
           reason: vRev.reason,
         }
       : null;
@@ -328,69 +384,77 @@ export default function App({ initialSymbol = null }) {
             { label: signalMode === "scalp" ? "Scalp 5m" : "Chart 5m", s: sig },
           ];
 
-    const pitch = strikePitch(rows, underlyingValue) || (isIndex ? 50 : 10);
-    for (const { label, s } of candidates) {
-      if (!s || (s.rawSignal !== "BUY CALL" && s.rawSignal !== "BUY PUT")) continue;
-      if (!s.contract || !s.tradePlan) continue;
-      const isBull = s.rawSignal === "BUY CALL";
-      const recommended = selectRecommendedOption({
-        rows,
-        atm,
-        pitch,
-        isBull,
-        isBear: !isBull,
-        lotSize: instrument?.lot ?? 1,
-      });
-      const resolvedContract = recommended?.valid
-        ? {
-            ...s.contract,
-            strike: recommended.strike,
-            side: recommended.side,
-            strikeTag: recommended.strikeTag,
-            bid: recommended.quote?.valid ? recommended.quote.bid : s.contract.bid,
-            ask: recommended.quote?.valid ? recommended.quote.ask : s.contract.ask,
-            spreadPct: recommended.quote?.valid ? recommended.quote.spreadPct : s.contract.spreadPct,
-          }
-        : s.contract;
-      const triggerCandleTs = s.emaStrategy?.entry1m?.triggerCandleTs ?? s.chartStrategy?.triggerCandleTs ?? null;
-      const key = `${label}:${instrument?.symbol}:${activeExpiry}:${resolvedContract.side}:${resolvedContract.strike}:${triggerCandleTs ?? "na"}`;
-      if (sentTelegramKeysRef.current.has(key)) continue;
-      if (sentTelegramKeysRef.current.size >= 200) {
-        sentTelegramKeysRef.current.delete(sentTelegramKeysRef.current.values().next().value);
-      }
-      sentTelegramKeysRef.current.add(key);
+    const openStrength = Number.isFinite(Number(openTrade.strength)) ? Number(openTrade.strength) : 0;
 
-      sendOptionBuySignalTelegramAction({
-        strategyLabel: label,
+    for (const { label, s } of candidates) {
+      if (!s || s.isLatched) continue;
+      if (s.rawSignal !== "BUY CALL" && s.rawSignal !== "BUY PUT") continue;
+      const newStrength = Number(s.strength);
+      if (!Number.isFinite(newStrength) || newStrength < 75) continue;
+
+      const newSide = s.rawSignal === "BUY CALL" ? "CE" : "PE";
+      const warningType = newSide !== openTrade.side
+        ? "OPPOSITE"
+        : newStrength >= openStrength + 10
+          ? "STRONGER"
+          : null;
+      if (!warningType) continue;
+
+      const triggerToken = s.triggerToken
+        ?? s.emaStrategy?.entry1m?.triggerCandleTs
+        ?? s.chartStrategy?.triggerCandleTs
+        ?? "na";
+      const key = `warn:${warningType}:${openTrade.id}:${label}:${newSide}:${triggerToken}`;
+      if (sentOpenTradeWarningsRef.current.has(key) || inFlightOpenTradeWarningsRef.current.has(key)) continue;
+      inFlightOpenTradeWarningsRef.current.add(key);
+
+      sendOpenTradeSignalWarningTelegramAction({
+        warningType,
         symbol: instrument?.symbol,
         expiry: activeExpiry,
-        rawSignal: s.rawSignal,
         spot: underlyingValue,
-        contract: resolvedContract,
-        tradePlan: s.tradePlan,
-        trend15m: s.chartStrategy?.trend15m ?? s.emaStrategy?.trend15m,
-        triggerCandleTs,
-        reason: s.reason,
-      }).catch(() => {});
+        openTrade: {
+          id: openTrade.id,
+          side: openTrade.side,
+          strike: openTrade.strike,
+          entryPrice: openTrade.entryPrice,
+          strength: openTrade.strength,
+          strategyLabel: openTrade.strategyLabel,
+          signalKey: openTrade.signalKey,
+        },
+        newSignal: {
+          strategyLabel: label,
+          side: newSide,
+          rawSignal: s.rawSignal,
+          strength: newStrength,
+          triggerToken,
+          reason: s.reason,
+        },
+      })
+        .then((res) => {
+          if (res?.sent || res?.duplicate) {
+            if (sentOpenTradeWarningsRef.current.size >= 200) {
+              sentOpenTradeWarningsRef.current.delete(sentOpenTradeWarningsRef.current.values().next().value);
+            }
+            sentOpenTradeWarningsRef.current.add(key);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlightOpenTradeWarningsRef.current.delete(key);
+        });
     }
-  }, [sig, chartSig, scalpSig, mockTrading.vReversal, signalMode, rows, atm, isIndex, instrument?.symbol, instrument?.lot, activeExpiry, underlyingValue]);
-
-  // ── Telegram alert trigger for newly opened mock trades ──
-  const seenMockTradeIdsRef = useRef(null);
-  useEffect(() => {
-    const todayTrades = mockTrading.todayTrades ?? [];
-    if (seenMockTradeIdsRef.current === null) {
-      // Seed with already-persisted trades on initial mount so reloads don't re-alert
-      seenMockTradeIdsRef.current = new Set(todayTrades.map((t) => t.id));
-      return;
-    }
-    for (const trade of todayTrades) {
-      if (!trade?.id || seenMockTradeIdsRef.current.has(trade.id)) continue;
-      seenMockTradeIdsRef.current.add(trade.id);
-      if (trade.status !== "OPEN") continue;
-      sendMockTradeTelegramAction(trade).catch(() => {});
-    }
-  }, [mockTrading.todayTrades]);
+  }, [
+    mockTrading.todayTrades,
+    mockTrading.vReversal,
+    sig,
+    chartSig,
+    scalpSig,
+    signalMode,
+    instrument?.symbol,
+    activeExpiry,
+    underlyingValue,
+  ]);
 
   // ── Handlers ─────────────────────────────────────────────
   const handleSymbolChange = useCallback((ins) => setInstrument(ins), []);
@@ -797,6 +861,12 @@ export default function App({ initialSymbol = null }) {
                 activeTab={activeTab}
                 setActiveTab={setActiveTab}
               />
+              <Tab
+                id="multiLegMock"
+                label={`🧩 Multi-Leg Mock${multiLegMock.trades.length ? ` (${multiLegMock.stats.openCount > 0 ? `${multiLegMock.stats.openCount} Open · ` : ""}${multiLegMock.stats.netPnlRs >= 0 ? "+" : "-"}₹${Math.abs(Math.round(multiLegMock.stats.netPnlRs))})` : ""}`}
+                activeTab={activeTab}
+                setActiveTab={setActiveTab}
+              />
               {!isIndex && <Tab id="expiry" label="All Expiries" activeTab={activeTab} setActiveTab={setActiveTab} />}
             </div>
 
@@ -898,6 +968,7 @@ export default function App({ initialSymbol = null }) {
                       vix={rawData?.vix || null}
                       marketOpen={Boolean(mktStatus?.open && !error)}
                       sig={sig}
+                      onSendToMock={handleSendPayoffToMock}
                     />
                   )}
                   {activeTab === "inst"    && (
@@ -913,6 +984,16 @@ export default function App({ initialSymbol = null }) {
                     timestamp={error ? null : rawData.timestamp} candles={candles} now={now} marketOpen={mktStatus?.open} expiry={activeExpiry} sig={sig} />}
                   {activeTab === "breakout" && <BreakoutPanel signals={breakoutSignals} fetchedAt={fetchedAt} />}
                   {activeTab === "mock" && <MockTradingPanel {...mockTrading} liveOrder={liveOrder} now={now} />}
+                  {activeTab === "multiLegMock" && (
+                    <MultiLegMockPanel
+                      {...multiLegMock}
+                      rows={rows}
+                      spot={underlyingValue}
+                      atm={atm}
+                      pendingPreset={pendingMultiLeg}
+                      onClearPendingPreset={clearPendingMultiLeg}
+                    />
+                  )}
                   {activeTab === "expiry" && !isIndex && (
                     <ExpiryCards
                       rawData={rawData} expiries={expiries} activeExpiry={activeExpiry}

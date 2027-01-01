@@ -114,8 +114,16 @@ export function useOptionChain(instrument, selectedExpiry = null) {
         lastSampleAtRef.current = nowMs;
         setPrevRawData(snapshotHistoryRef.current[0].data);
       }
-      rawDataRef.current = data;
-      setRawData(data);
+      const taggedData = data && typeof data === "object"
+        ? {
+            ...data,
+            sourceSymbol: inst?.symbol ?? null,
+            sourceExpiry: data?.expiry ?? expiryOverride ?? null,
+          }
+        : data;
+
+      rawDataRef.current = taggedData;
+      setRawData(taggedData);
       setFetchedAt(nowMs);
 
       if (!checkMarketOpen(inst?.type === "commodity")) {

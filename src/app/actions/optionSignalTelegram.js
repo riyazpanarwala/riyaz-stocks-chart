@@ -5,6 +5,34 @@ import { sendTelegramMessage } from "../../services/notification/telegramNotifie
 
 const MAX_DEDUPE_ENTRIES = 200;
 const sentKeys = new Set();
+const inFlightSends = new Map();
+
+async function sendOnce(key, text) {
+  if (sentKeys.has(key)) {
+    return { sent: false, skipped: true, duplicate: true };
+  }
+  if (inFlightSends.has(key)) {
+    return { sent: false, skipped: true, duplicate: true, inFlight: true };
+  }
+
+  const promise = sendTelegramMessage(text)
+    .then((res) => {
+      if (res?.sent) {
+        if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
+          const oldest = sentKeys.values().next().value;
+          sentKeys.delete(oldest);
+        }
+        sentKeys.add(key);
+      }
+      return res;
+    })
+    .finally(() => {
+      inFlightSends.delete(key);
+    });
+
+  inFlightSends.set(key, promise);
+  return promise;
+}
 
 function fmt(value, digits = 2) {
   return Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : "—";
@@ -87,30 +115,29 @@ export async function sendOptionBuySignalTelegramAction(payload) {
     payload.triggerCandleTs || "na",
   ].join(":");
 
-  if (sentKeys.has(key)) {
-    return { sent: false, skipped: true, duplicate: true };
-  }
-
   const text = buildBuySignalMessage(payload);
-  const res = await sendTelegramMessage(text);
+  return sendOnce(key, text);
+}
 
-  if (res?.sent) {
-    if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
-      const oldest = sentKeys.values().next().value;
-      sentKeys.delete(oldest);
-    }
-    sentKeys.add(key);
-  }
+function isBreakoutMockTrade(trade) {
+  const label = String(trade?.strategyLabel || "").trim().toLowerCase();
+  if (label === "breakout") return true;
+  return String(trade?.signalKey || "").startsWith("Breakout|");
+}
 
-  return res;
+function getMockTradeStrategyLabel(trade) {
+  if (trade?.strategyLabel) return trade.strategyLabel;
+  const signalKey = String(trade?.signalKey || "");
+  return signalKey.includes("|") ? signalKey.split("|")[0] : "";
 }
 
 function buildMockTradeMessage(trade) {
   const isCall = trade.side === "CE";
-  const tag = trade.strategyLabel ? ` [${trade.strategyLabel}]` : "";
+  const strategyLabel = getMockTradeStrategyLabel(trade);
+  const tag = strategyLabel ? ` [${strategyLabel}]` : "";
   const header = isCall
-    ? `🧪 MOCK TRADE OPENED — BUY CALL (CE)${tag}`
-    : `🧪 MOCK TRADE OPENED — BUY PUT (PE)${tag}`;
+    ? `🟢 BUY CALL (CE) — MOCK TRADE OPENED${tag}`
+    : `🔴 BUY PUT (PE) — MOCK TRADE OPENED${tag}`;
   const istTime = new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
     day: "2-digit",
@@ -127,7 +154,7 @@ function buildMockTradeMessage(trade) {
 
   const lines = [
     header,
-    ...(trade.strategyLabel ? [`Strategy: ${trade.strategyLabel}`] : []),
+    ...(strategyLabel ? [`Strategy: ${strategyLabel}`] : []),
     `Instrument: ${trade.symbol || "—"} | Expiry: ${trade.expiry || "—"}`,
     `Contract: ${trade.strike ?? "—"} ${trade.side ?? ""}`.trim(),
     `Qty: ${trade.qty ?? "—"} (${trade.lots ?? 1}×${trade.lotSize ?? 1})`,
@@ -150,34 +177,118 @@ function buildMockTradeMessage(trade) {
 
 /**
  * Server Action: sendMockTradeTelegramAction
- * Dispatches a Telegram alert whenever a mock trade is opened (breakout, momentum,
- * EMA directional signal, or manual mock trade). Deduplicates by trade.id.
+ * Dispatches a Telegram alert when a non-breakout BUY CALL / BUY PUT mock trade opens.
+ * Breakout signals are alerted separately by sendBreakoutSignalTelegramAction.
+ * Deduplicates by trade.id.
  */
 export async function sendMockTradeTelegramAction(trade) {
   if (!trade?.id || trade.status !== "OPEN") {
     return { sent: false, skipped: true, reason: "Not an open mock trade." };
+  }
+  if (isBreakoutMockTrade(trade)) {
+    return { sent: false, skipped: true, reason: "Breakout alerts are sent separately." };
   }
   if (!trade.strike || !trade.side || !Number.isFinite(Number(trade.entryPrice))) {
     return { sent: false, skipped: true, reason: "Incomplete mock trade payload." };
   }
 
   const key = `mock:${trade.id}`;
-  if (sentKeys.has(key)) {
-    return { sent: false, skipped: true, duplicate: true };
-  }
-
   const text = buildMockTradeMessage(trade);
-  const res = await sendTelegramMessage(text);
+  return sendOnce(key, text);
+}
 
-  if (res?.sent) {
-    if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
-      const oldest = sentKeys.values().next().value;
-      sentKeys.delete(oldest);
+function buildOpenTradeSignalWarningMessage({
+  warningType,
+  symbol,
+  expiry,
+  spot,
+  openTrade,
+  newSignal,
+}) {
+  const isOpposite = warningType === "OPPOSITE";
+  const header = isOpposite
+    ? "⚠️ OPPOSITE SIGNAL — CHECK OPEN TRADE"
+    : "💪 STRONGER SIGNAL (OPEN TRADE ACTIVE)";
+  const openStrategy = getMockTradeStrategyLabel(openTrade);
+  const openStrength = Number.isFinite(Number(openTrade?.strength))
+    ? `${Number(openTrade.strength)}%`
+    : "—";
+  const newStrength = Number.isFinite(Number(newSignal?.strength))
+    ? `${Number(newSignal.strength)}%`
+    : "—";
+  const istTime = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  }).format(new Date());
+
+  const lines = [
+    header,
+    `Instrument: ${symbol || "—"} | Expiry: ${expiry || "—"} | Spot: ${fmt(spot, 1)}`,
+    "",
+    `Open Trade: ${openTrade?.strike ?? "—"} ${openTrade?.side ?? ""}${openStrategy ? ` [${openStrategy}]` : ""}`.trim(),
+    `Entry: ₹${fmt(openTrade?.entryPrice)} | Strength: ${openStrength}`,
+    "",
+    `New Signal: ${newSignal?.rawSignal || "—"} [${newSignal?.strategyLabel || "—"}]`,
+    `New Strength: ${newStrength}`,
+  ];
+  if (newSignal?.reason) {
+    lines.push(`Reason: ${newSignal.reason}`);
+  }
+  lines.push(`Detected: ${istTime} IST`);
+  lines.push(
+    isOpposite
+      ? "Alert only — open trade was NOT auto-closed or flipped."
+      : "Alert only — open trade is still running (no 2nd mock trade opened)."
+  );
+  return lines.join("\n");
+}
+
+/**
+ * Server Action: sendOpenTradeSignalWarningTelegramAction
+ * Sends an alert-only Telegram warning when a fresh, high-conviction (>= 75%)
+ * opposite or stronger (+10%+) signal appears while a mock trade is already OPEN.
+ * Deduplicates by warningType + openTrade.id + strategy + side + triggerToken.
+ */
+export async function sendOpenTradeSignalWarningTelegramAction(payload) {
+  const warningType = payload?.warningType;
+  const openTrade = payload?.openTrade;
+  const newSignal = payload?.newSignal;
+  if (warningType !== "OPPOSITE" && warningType !== "STRONGER") {
+    return { sent: false, skipped: true, reason: "Invalid warning type." };
+  }
+  if (!openTrade?.id || !openTrade?.side || !newSignal?.side) {
+    return { sent: false, skipped: true, reason: "Incomplete warning payload." };
+  }
+  const newStrength = Number(newSignal.strength);
+  if (!Number.isFinite(newStrength) || newStrength < 75) {
+    return { sent: false, skipped: true, reason: "Below 75% strength threshold." };
+  }
+  if (warningType === "OPPOSITE" && openTrade.side === newSignal.side) {
+    return { sent: false, skipped: true, reason: "Signal is not opposite to open trade." };
+  }
+  if (warningType === "STRONGER") {
+    const openStrength = Number(openTrade.strength);
+    if (openTrade.side !== newSignal.side || newStrength < (Number.isFinite(openStrength) ? openStrength : 0) + 10) {
+      return { sent: false, skipped: true, reason: "Signal is not +10% stronger than open trade." };
     }
-    sentKeys.add(key);
   }
 
-  return res;
+  const key = [
+    "warn",
+    warningType,
+    openTrade.id,
+    newSignal.strategyLabel || "",
+    newSignal.side,
+    newSignal.triggerToken || "na",
+  ].join(":");
+
+  const text = buildOpenTradeSignalWarningMessage(payload);
+  return sendOnce(key, text);
 }
 
 function buildBreakoutSignalMessage({
@@ -227,20 +338,6 @@ export async function sendBreakoutSignalTelegramAction(payload) {
   }
 
   const key = `brk:${payload.symbol || ""}:${payload.expiry || ""}:${signal.id}`;
-  if (sentKeys.has(key)) {
-    return { sent: false, skipped: true, duplicate: true };
-  }
-
   const text = buildBreakoutSignalMessage(payload);
-  const res = await sendTelegramMessage(text);
-
-  if (res?.sent) {
-    if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
-      const oldest = sentKeys.values().next().value;
-      sentKeys.delete(oldest);
-    }
-    sentKeys.add(key);
-  }
-
-  return res;
+  return sendOnce(key, text);
 }
