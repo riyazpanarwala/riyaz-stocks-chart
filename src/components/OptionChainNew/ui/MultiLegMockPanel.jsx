@@ -82,6 +82,7 @@ export function MultiLegMockPanel({
   const [autoRisk, setAutoRisk] = useState(true);
   const [note, setNote] = useState("");
   const [toast, setToast] = useState("");
+  const [errorMsg, setErrorMsg] = useState("");
   const [editingRiskId, setEditingRiskId] = useState(null);
   const [draftSl, setDraftSl] = useState("");
   const [draftTarget, setDraftTarget] = useState("");
@@ -160,6 +161,11 @@ export function MultiLegMockPanel({
 
   const handlePlaceTrade = () => {
     if (!legs.length || !strikes.length) return;
+    if (preview?.missingLegPrice) {
+      setErrorMsg("Cannot place trade: one or more legs lack a valid live entry price.");
+      setTimeout(() => setErrorMsg(""), 5000);
+      return;
+    }
     const ok = placeStrategyTrade({
       name: strategyName.trim() || getPresetLabel(preset),
       preset,
@@ -170,9 +176,35 @@ export function MultiLegMockPanel({
       note,
     });
     if (ok) {
+      setErrorMsg("");
       setToast(`Placed mock trade: ${strategyName.trim() || getPresetLabel(preset)} (${formatLegsSummary(legs)})`);
       setNote("");
       setTimeout(() => setToast(""), 5000);
+    } else {
+      setErrorMsg("Cannot place trade: ensure the chain matches this symbol/expiry and all legs have live prices > 0.");
+      setTimeout(() => setErrorMsg(""), 5000);
+    }
+  };
+
+  const handleCloseTrade = (tradeId) => {
+    const res = closeTrade(tradeId, "MANUAL_EXIT");
+    if (res && res.closed === false) {
+      setErrorMsg(res.reason || "Could not close trade without live quotes.");
+      setTimeout(() => setErrorMsg(""), 6000);
+    } else {
+      setErrorMsg("");
+    }
+  };
+
+  const handleCloseAllOpen = () => {
+    const res = closeAllOpen();
+    if (res && typeof res.skippedCount === "number" && res.skippedCount > 0) {
+      setErrorMsg(
+        `Closed ${res.closedCount} trade${res.closedCount === 1 ? "" : "s"}. Kept ${res.skippedCount} open due to other symbol/expiry or missing exit quotes.`,
+      );
+      setTimeout(() => setErrorMsg(""), 6000);
+    } else {
+      setErrorMsg("");
     }
   };
 
@@ -192,12 +224,17 @@ export function MultiLegMockPanel({
     setEditingRiskId(null);
   };
 
+  const incompleteSuffix = stats.incompleteOpenCount > 0 ? " *" : "";
   const kpis = [
     { label: "TOTAL STRATEGIES", value: `${stats.totalTrades} (${stats.openCount} Open)`, color: C.text },
     { label: "WIN RATE", value: `${stats.winRatePct}% (${stats.wins}W / ${stats.losses}L)`, color: stats.winRatePct >= 50 ? C.green : stats.closedCount ? C.red : C.muted },
     { label: "REALIZED P&L", value: fmtInr(stats.realizedPnlRs), color: stats.realizedPnlRs >= 0 ? C.green : C.red },
-    { label: "UNREALIZED (MTM)", value: fmtInr(stats.unrealizedPnlRs), color: stats.unrealizedPnlRs >= 0 ? C.green : C.red },
-    { label: "NET P&L", value: fmtInr(stats.netPnlRs), color: stats.netPnlRs >= 0 ? C.green : C.red },
+    {
+      label: stats.incompleteOpenCount > 0 ? `UNREALIZED (${stats.incompleteOpenCount} excl.)` : "UNREALIZED (MTM)",
+      value: `${fmtInr(stats.unrealizedPnlRs)}${incompleteSuffix}`,
+      color: stats.unrealizedPnlRs >= 0 ? C.green : C.red,
+    },
+    { label: "NET P&L", value: `${fmtInr(stats.netPnlRs)}${incompleteSuffix}`, color: stats.netPnlRs >= 0 ? C.green : C.red },
     { label: "MAX DRAWDOWN", value: `₹${Math.round(stats.maxDrawdownRs).toLocaleString("en-IN")}`, color: stats.maxDrawdownRs > 0 ? C.red : C.muted },
   ];
 
@@ -220,7 +257,7 @@ export function MultiLegMockPanel({
           {openTrades.length > 0 && (
             <button
               type="button"
-              onClick={closeAllOpen}
+              onClick={handleCloseAllOpen}
               style={{
                 padding: "5px 10px", borderRadius: 6, cursor: "pointer", fontSize: 11, fontWeight: 700,
                 border: `1px solid ${C.yellow}`, background: "#2d2200", color: C.yellow,
@@ -263,6 +300,15 @@ export function MultiLegMockPanel({
           padding: "8px 12px", fontSize: 11, color: C.green, fontWeight: 600,
         }}>
           ✓ {toast}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div style={{
+          background: C.redBg, border: `1px solid ${C.red}88`, borderRadius: 8,
+          padding: "8px 12px", fontSize: 11, color: C.red, fontWeight: 600,
+        }}>
+          ⚠ {errorMsg}
         </div>
       )}
 
@@ -621,12 +667,13 @@ export function MultiLegMockPanel({
                 <button
                   type="button"
                   onClick={handlePlaceTrade}
-                  disabled={!legs.length || !currentSymbol}
+                  disabled={!legs.length || !currentSymbol || Boolean(preview?.missingLegPrice)}
+                  title={preview?.missingLegPrice ? "All legs need live prices > 0 before placing a trade" : undefined}
                   style={{
                     padding: "6px 14px", borderRadius: 6, fontSize: 11, fontWeight: 800,
-                    cursor: legs.length && currentSymbol ? "pointer" : "not-allowed",
+                    cursor: legs.length && currentSymbol && !preview?.missingLegPrice ? "pointer" : "not-allowed",
                     border: `1px solid ${C.green}`, background: C.greenBg, color: C.green,
-                    opacity: legs.length && currentSymbol ? 1 : 0.5,
+                    opacity: legs.length && currentSymbol && !preview?.missingLegPrice ? 1 : 0.5,
                   }}
                 >
                   + Place Multi-Leg Mock Trade
@@ -661,7 +708,8 @@ export function MultiLegMockPanel({
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {openTrades.map((t) => {
               const m = liveMetricsById[t.id] || { pnlRs: 0, legDetails: t.legs, missingQuote: true };
-              const pnlColor = m.pausedSymbol ? C.muted : (m.pnlRs >= 0 ? C.green : C.red);
+              const unavailable = Boolean(m.pausedSymbol || m.missingQuote);
+              const pnlColor = unavailable ? C.muted : (m.pnlRs >= 0 ? C.green : C.red);
               const isEditing = editingRiskId === t.id;
               return (
                 <div
@@ -689,7 +737,11 @@ export function MultiLegMockPanel({
                       <div style={{ textAlign: "right" }}>
                         <div style={{ fontSize: 9, color: C.muted }}>LIVE MTM P&amp;L</div>
                         <div style={{ fontSize: 15, fontWeight: 800, color: pnlColor }}>
-                          {m.pausedSymbol ? "Paused (other symbol)" : fmtInr(m.pnlRs)}
+                          {m.pausedSymbol
+                            ? "Paused (other symbol)"
+                            : m.missingQuote
+                              ? "Unavailable (missing quote)"
+                              : fmtInr(m.pnlRs)}
                         </div>
                         <div style={{ fontSize: 9, color: C.muted }}>
                           MFE: <span style={{ color: C.green }}>{fmtInr(t.maxPnlRs ?? 0)}</span> · MAE: <span style={{ color: C.red }}>{fmtInr(t.minPnlRs ?? 0)}</span>
@@ -709,7 +761,7 @@ export function MultiLegMockPanel({
 
                       <button
                         type="button"
-                        onClick={() => closeTrade(t.id, "MANUAL_EXIT")}
+                        onClick={() => handleCloseTrade(t.id)}
                         style={{
                           padding: "5px 10px", borderRadius: 5, cursor: "pointer", fontSize: 10, fontWeight: 700,
                           border: `1px solid ${C.red}`, background: C.redBg, color: C.red,
@@ -717,6 +769,20 @@ export function MultiLegMockPanel({
                       >
                         Close Strategy
                       </button>
+
+                      {unavailable && (
+                        <button
+                          type="button"
+                          onClick={() => deleteTrade(t.id)}
+                          title="Discard trade without booking P&L (for expired or unquoted positions)"
+                          style={{
+                            padding: "5px 9px", borderRadius: 5, cursor: "pointer", fontSize: 10, fontWeight: 600,
+                            border: `1px solid ${C.border}`, background: C.bg, color: C.muted,
+                          }}
+                        >
+                          Discard
+                        </button>
+                      )}
                     </div>
                   </div>
 

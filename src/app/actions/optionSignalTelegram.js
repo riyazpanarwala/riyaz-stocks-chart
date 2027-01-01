@@ -5,6 +5,34 @@ import { sendTelegramMessage } from "../../services/notification/telegramNotifie
 
 const MAX_DEDUPE_ENTRIES = 200;
 const sentKeys = new Set();
+const inFlightSends = new Map();
+
+async function sendOnce(key, text) {
+  if (sentKeys.has(key)) {
+    return { sent: false, skipped: true, duplicate: true };
+  }
+  if (inFlightSends.has(key)) {
+    return { sent: false, skipped: true, duplicate: true, inFlight: true };
+  }
+
+  const promise = sendTelegramMessage(text)
+    .then((res) => {
+      if (res?.sent) {
+        if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
+          const oldest = sentKeys.values().next().value;
+          sentKeys.delete(oldest);
+        }
+        sentKeys.add(key);
+      }
+      return res;
+    })
+    .finally(() => {
+      inFlightSends.delete(key);
+    });
+
+  inFlightSends.set(key, promise);
+  return promise;
+}
 
 function fmt(value, digits = 2) {
   return Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : "—";
@@ -87,22 +115,8 @@ export async function sendOptionBuySignalTelegramAction(payload) {
     payload.triggerCandleTs || "na",
   ].join(":");
 
-  if (sentKeys.has(key)) {
-    return { sent: false, skipped: true, duplicate: true };
-  }
-
   const text = buildBuySignalMessage(payload);
-  const res = await sendTelegramMessage(text);
-
-  if (res?.sent) {
-    if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
-      const oldest = sentKeys.values().next().value;
-      sentKeys.delete(oldest);
-    }
-    sentKeys.add(key);
-  }
-
-  return res;
+  return sendOnce(key, text);
 }
 
 function isBreakoutMockTrade(trade) {
@@ -179,22 +193,8 @@ export async function sendMockTradeTelegramAction(trade) {
   }
 
   const key = `mock:${trade.id}`;
-  if (sentKeys.has(key)) {
-    return { sent: false, skipped: true, duplicate: true };
-  }
-
   const text = buildMockTradeMessage(trade);
-  const res = await sendTelegramMessage(text);
-
-  if (res?.sent) {
-    if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
-      const oldest = sentKeys.values().next().value;
-      sentKeys.delete(oldest);
-    }
-    sentKeys.add(key);
-  }
-
-  return res;
+  return sendOnce(key, text);
 }
 
 function buildOpenTradeSignalWarningMessage({
@@ -287,22 +287,8 @@ export async function sendOpenTradeSignalWarningTelegramAction(payload) {
     newSignal.triggerToken || "na",
   ].join(":");
 
-  if (sentKeys.has(key)) {
-    return { sent: false, skipped: true, duplicate: true };
-  }
-
   const text = buildOpenTradeSignalWarningMessage(payload);
-  const res = await sendTelegramMessage(text);
-
-  if (res?.sent) {
-    if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
-      const oldest = sentKeys.values().next().value;
-      sentKeys.delete(oldest);
-    }
-    sentKeys.add(key);
-  }
-
-  return res;
+  return sendOnce(key, text);
 }
 
 function buildBreakoutSignalMessage({
@@ -352,20 +338,6 @@ export async function sendBreakoutSignalTelegramAction(payload) {
   }
 
   const key = `brk:${payload.symbol || ""}:${payload.expiry || ""}:${signal.id}`;
-  if (sentKeys.has(key)) {
-    return { sent: false, skipped: true, duplicate: true };
-  }
-
   const text = buildBreakoutSignalMessage(payload);
-  const res = await sendTelegramMessage(text);
-
-  if (res?.sent) {
-    if (sentKeys.size >= MAX_DEDUPE_ENTRIES) {
-      const oldest = sentKeys.values().next().value;
-      sentKeys.delete(oldest);
-    }
-    sentKeys.add(key);
-  }
-
-  return res;
+  return sendOnce(key, text);
 }

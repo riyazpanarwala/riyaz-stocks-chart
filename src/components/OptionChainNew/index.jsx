@@ -268,6 +268,9 @@ export default function App({ initialSymbol = null }) {
   const multiLegMock = useMultiLegMock({
     instrument,
     activeExpiry,
+    snapshotSymbol: error ? null : (rawData?.sourceSymbol ?? null),
+    snapshotExpiry: error ? null : (rawData?.sourceExpiry ?? activeExpiry ?? null),
+    snapshotTimestamp: error ? null : (rawData?.timestamp ?? null),
     rows,
     spot: underlyingValue,
     atm,
@@ -343,6 +346,7 @@ export default function App({ initialSymbol = null }) {
 
   // ── Alert-only Telegram warnings when a strong/opposite signal appears during an OPEN mock trade ─
   const sentOpenTradeWarningsRef = useRef(new Set());
+  const inFlightOpenTradeWarningsRef = useRef(new Set());
   useEffect(() => {
     const openTrade = (mockTrading.todayTrades ?? []).find(
       (t) => t?.status === "OPEN"
@@ -395,11 +399,8 @@ export default function App({ initialSymbol = null }) {
         ?? s.chartStrategy?.triggerCandleTs
         ?? "na";
       const key = `warn:${warningType}:${openTrade.id}:${label}:${newSide}:${triggerToken}`;
-      if (sentOpenTradeWarningsRef.current.has(key)) continue;
-      if (sentOpenTradeWarningsRef.current.size >= 200) {
-        sentOpenTradeWarningsRef.current.delete(sentOpenTradeWarningsRef.current.values().next().value);
-      }
-      sentOpenTradeWarningsRef.current.add(key);
+      if (sentOpenTradeWarningsRef.current.has(key) || inFlightOpenTradeWarningsRef.current.has(key)) continue;
+      inFlightOpenTradeWarningsRef.current.add(key);
 
       sendOpenTradeSignalWarningTelegramAction({
         warningType,
@@ -423,7 +424,19 @@ export default function App({ initialSymbol = null }) {
           triggerToken,
           reason: s.reason,
         },
-      }).catch(() => {});
+      })
+        .then((res) => {
+          if (res?.sent || res?.duplicate) {
+            if (sentOpenTradeWarningsRef.current.size >= 200) {
+              sentOpenTradeWarningsRef.current.delete(sentOpenTradeWarningsRef.current.values().next().value);
+            }
+            sentOpenTradeWarningsRef.current.add(key);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlightOpenTradeWarningsRef.current.delete(key);
+        });
     }
   }, [
     mockTrading.todayTrades,

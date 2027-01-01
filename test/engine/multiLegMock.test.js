@@ -228,3 +228,68 @@ test("evaluateStrategyReadiness and canAutoEnterMultiLeg gate auto-entries", () 
   const oldClosed = { ...openAuto, status: "CLOSED", entryTime: now - 40 * 60_000 };
   assert.equal(canAutoEnterMultiLeg([oldClosed], { symbol: "NIFTY", expiry: "31-DEC-2026", preset: "bull-call", now }).allowed, true);
 });
+
+test("summarizeStrategyPayoff includes spot = 0 for unhedged put and suggestStrategyRisk uses credit rule", () => {
+  const strikes = [24000, 24100, 24200];
+  const legs = [{ action: "SELL", side: "PE", strike: 24000, lots: 1 }];
+  const summary = summarizeStrategyPayoff(legs, SAMPLE_ROWS, strikes, 24100, 50, "ltp");
+  assert.equal(summary.hasUncoveredShortPut, true);
+  assert.equal(summary.maxProfitRs, 120 * 50);
+  // At spot = 0, short 24000 PE loses (24000 - 120) * 50 = 1,194,000
+  assert.equal(summary.maxLossRs, -(24000 - 120) * 50);
+
+  const risk = suggestStrategyRisk(summary, "custom");
+  // Uses credit rule (1.0x credit = 6000, 50% credit = 3000) instead of 50% of spot=0 loss
+  assert.equal(risk.slRs, 6000);
+  assert.equal(risk.targetRs, 3000);
+});
+
+test("closeMultiLegTrade refuses to book breakeven exits when quotes are missing", () => {
+  const trade = createMultiLegTrade({
+    name: "Bull Call Spread",
+    preset: "bull-call",
+    symbol: "NIFTY",
+    expiry: "31-DEC-2026",
+    lotSize: 50,
+    spot: 24000,
+    legs: [
+      { action: "BUY", side: "CE", strike: 24000, lots: 1 },
+      { action: "SELL", side: "CE", strike: 24200, lots: 1 },
+    ],
+    rows: SAMPLE_ROWS,
+    fillMode: "ltp",
+  });
+
+  const stayedOpen = closeMultiLegTrade(trade, { rows: [], spot: 24000, reason: "SQUARE_OFF_ALL" });
+  assert.equal(stayedOpen.status, "OPEN");
+
+  // Incomplete valuation is excluded from unrealized P&L and CSV final/MTM column
+  const metrics = { [trade.id]: { pnlRs: 500, legDetails: trade.legs, missingQuote: true } };
+  const stats = computeMultiLegStats([trade], metrics);
+  assert.equal(stats.incompleteOpenCount, 1);
+  assert.equal(stats.unrealizedPnlRs, 0);
+
+  const csv = buildMultiLegCsvReport([trade], metrics);
+  const dataRow = csv.split("\n")[1];
+  assert.match(dataRow, /,,$/);
+});
+
+test("evaluateStrategyReadiness blocks auto-entry when quotes are stale", () => {
+  const legs = [
+    { action: "BUY", side: "CE", strike: 24000, lots: 1 },
+    { action: "SELL", side: "CE", strike: 24200, lots: 1 },
+  ];
+  const stale = evaluateStrategyReadiness({
+    preset: "bull-call",
+    rows: SAMPLE_ROWS,
+    legs,
+    preview: { rrNum: 1.8, missingLegPrice: false },
+    spot: 24010,
+    marketOpen: true,
+    quotesFresh: false,
+    sig: { rawSignal: "BUY CALL", isLatched: false },
+  });
+  assert.equal(stale.canAutoEnter, false);
+  assert.equal(stale.verdict, "AVOID");
+  assert.ok(stale.checks.some((c) => c.label === "Stale quotes" && c.level === "fail"));
+});

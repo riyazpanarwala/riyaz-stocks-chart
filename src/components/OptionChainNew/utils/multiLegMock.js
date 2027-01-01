@@ -135,9 +135,20 @@ export function summarizeStrategyPayoff(legs = [], rows = [], strikes = [], spot
     return sum + (l.action === "BUY" ? 1 : -1) * l.lots * lotSize;
   }, 0);
 
-  const pnls = series.map((p) => p.pnl);
-  const maxVal = Math.max(...pnls);
-  const minVal = Math.min(...pnls);
+  const netPutSlopeAtZero = resolvedLegs.reduce((sum, l) => {
+    if (l.side !== "PE") return sum;
+    return sum + (l.action === "SELL" ? -1 : 1) * l.lots * lotSize;
+  }, 0);
+  const hasUncoveredShortPut = netPutSlopeAtZero < 0;
+
+  // Include spot = 0 and all strikes when computing global finite bounds
+  // so unhedged puts report their true expiry extreme at spot = 0.
+  const boundSpots = new Set([0, ...sampleSpots, ...resolvedLegs.map((l) => l.strike)]);
+  const boundPnls = Array.from(boundSpots).map((s) =>
+    Math.round(resolvedLegs.reduce((sum, l) => sum + legExpiryPnl(l, s, l.premium, lotSize), 0)),
+  );
+  const maxVal = Math.max(...boundPnls);
+  const minVal = Math.min(...boundPnls);
   const unlimitedProfit = highSlope > 0;
   const unlimitedLoss = highSlope < 0;
 
@@ -166,6 +177,7 @@ export function summarizeStrategyPayoff(legs = [], rows = [], strikes = [], spot
     maxLossRs: unlimitedLoss ? null : minVal,
     unlimitedProfit,
     unlimitedLoss,
+    hasUncoveredShortPut,
     breakevens,
     rrNum,
     netCashflowRs,
@@ -225,7 +237,7 @@ export function suggestStrategyRisk(preview, preset = "custom") {
   }
 
   // Custom / fallback logic
-  if (maxProfit && maxLossAbs) {
+  if (maxProfit && maxLossAbs && !preview.hasUncoveredShortPut) {
     return {
       slRs: round50(maxLossAbs * 0.5),
       targetRs: round50(maxProfit * 0.6),
@@ -277,6 +289,7 @@ export function evaluateStrategyReadiness({
   straddleInfo = null,
   vix = null,
   marketOpen = false,
+  quotesFresh = true,
   sig = null,
 } = {}) {
   const checks = [];
@@ -288,6 +301,10 @@ export function evaluateStrategyReadiness({
     checks.push({ level: "fail", label: "Market closed", detail: "Auto-entry only runs during live market hours." });
   } else {
     checks.push({ level: "pass", label: "Market live", detail: "Live option chain active." });
+  }
+
+  if (!quotesFresh) {
+    checks.push({ level: "fail", label: "Stale quotes", detail: "Waiting for a fresh quote timestamp before auto-entry." });
   }
 
   if (!legs.length || preview?.missingLegPrice) {
@@ -536,10 +553,11 @@ export function getMultiLegLiveMetrics(trade, rows = []) {
 export function closeMultiLegTrade(trade, { rows = [], spot = null, reason = "MANUAL_EXIT", now = Date.now() } = {}) {
   if (!trade || trade.status !== "OPEN") return trade;
   const metrics = getMultiLegLiveMetrics(trade, rows);
+  if (metrics.missingQuote) return trade;
 
   let totalPnlRs = 0;
   const closedLegs = metrics.legDetails.map((l) => {
-    const exitPrice = l.currentPrice > 0 ? l.currentPrice : l.entryPrice;
+    const exitPrice = l.currentPrice;
     const { pnlPts, pnlRs } = computeLegPnl(l, exitPrice, trade.lotSize);
     totalPnlRs += pnlRs;
     return {
@@ -603,6 +621,7 @@ export function evaluateMultiLegTick(trade, { rows = [], spot = 0, now = Date.no
 
 export function computeMultiLegStats(trades = [], liveMetricsById = {}) {
   let openCount = 0;
+  let incompleteOpenCount = 0;
   let closedCount = 0;
   let wins = 0;
   let losses = 0;
@@ -622,7 +641,12 @@ export function computeMultiLegStats(trades = [], liveMetricsById = {}) {
   for (const t of trades) {
     if (t.status === "OPEN") {
       openCount += 1;
-      unrealizedPnlRs += liveMetricsById[t.id]?.pnlRs ?? 0;
+      const m = liveMetricsById[t.id];
+      if (!m || m.missingQuote || m.pausedSymbol) {
+        incompleteOpenCount += 1;
+      } else {
+        unrealizedPnlRs += m.pnlRs ?? 0;
+      }
     } else {
       closedCount += 1;
       const pnl = Number(t.pnlRs) || 0;
@@ -649,6 +673,7 @@ export function computeMultiLegStats(trades = [], liveMetricsById = {}) {
   return {
     totalTrades: trades.length,
     openCount,
+    incompleteOpenCount,
     closedCount,
     wins,
     losses,
@@ -682,7 +707,11 @@ export function buildMultiLegCsvReport(trades = [], liveMetricsById = {}) {
     "Exit Reason", "Final/MTM P&L (INR)", "Note",
   ];
   const rows = trades.map((t) => {
-    const livePnl = t.status === "OPEN" ? (liveMetricsById[t.id]?.pnlRs ?? 0) : (t.pnlRs ?? 0);
+    const liveMetric = t.status === "OPEN" ? liveMetricsById[t.id] : null;
+    const incompleteOpen = t.status === "OPEN" && (!liveMetric || liveMetric.missingQuote || liveMetric.pausedSymbol);
+    const livePnl = t.status === "OPEN"
+      ? (incompleteOpen ? "" : round2(liveMetric.pnlRs ?? 0))
+      : round2(t.pnlRs ?? 0);
     return [
       t.id,
       t.name,
@@ -702,7 +731,7 @@ export function buildMultiLegCsvReport(trades = [], liveMetricsById = {}) {
       t.maxPnlRs ?? 0,
       t.minPnlRs ?? 0,
       t.exitReason || "",
-      round2(livePnl),
+      livePnl,
       t.note || "",
     ].map(csvCell).join(",");
   });
