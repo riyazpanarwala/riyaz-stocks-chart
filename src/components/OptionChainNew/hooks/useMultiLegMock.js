@@ -67,8 +67,8 @@ export function useMultiLegMock({
 
   const snapshotMatchesMarket = useMemo(() => {
     if (!rows?.length || !symbol) return false;
-    if (snapshotSymbol != null && snapshotSymbol !== symbol) return false;
-    if (snapshotExpiry != null && activeExpiry && snapshotExpiry !== activeExpiry) return false;
+    if (snapshotSymbol !== symbol) return false;
+    if (activeExpiry && snapshotExpiry !== activeExpiry) return false;
     return true;
   }, [rows?.length, symbol, snapshotSymbol, snapshotExpiry, activeExpiry]);
 

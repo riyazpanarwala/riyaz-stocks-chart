@@ -265,11 +265,17 @@ export default function App({ initialSymbol = null }) {
   });
 
   // ── Multi-Leg Strategy Mock Trading Engine ───────────────
+  const snapshotExpiry = error || !rawData
+    ? null
+    : (isIndex || rawData.source === "shoonya"
+        ? (rawData.sourceExpiry ?? rawData.expiry ?? null)
+        : (rawData.sourceExpiry ?? activeExpiry ?? null));
+
   const multiLegMock = useMultiLegMock({
     instrument,
     activeExpiry,
     snapshotSymbol: error ? null : (rawData?.sourceSymbol ?? null),
-    snapshotExpiry: error ? null : (rawData?.sourceExpiry ?? activeExpiry ?? null),
+    snapshotExpiry,
     snapshotTimestamp: error ? null : (rawData?.timestamp ?? null),
     rows,
     spot: underlyingValue,
