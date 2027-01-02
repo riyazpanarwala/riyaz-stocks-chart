@@ -7,6 +7,7 @@
 import React, { useState, useMemo } from "react";
 import { C } from "../constants.js";
 import { buildupType }  from "../utils/parsers.js";
+import { detectUnusualActivity } from "../utils/unusualActivity.js";
 import { calcRowGreeks } from "../utils/greeksEngine.js";
 import { isFresh, marketTimestamp } from "../utils/tradeRules.js";
 import { CallPutDiffTable } from "./CallPutDiffTable.jsx";
@@ -165,7 +166,7 @@ function renderRowActions(row, side, onOpenChart, onOpenOrder) {
 }
 
 const StrikeRowOI = React.memo(function StrikeRowOI({
-  row, atm, sig, oiInterval = "today", delta15m = null, compact = false, onOpenChart, onOpenOrder,
+  row, atm, sig, oiInterval = "today", delta15m = null, compact = false, unusual = null, onOpenChart, onOpenOrder,
 }) {
   const { strikePrice: sp, CE, PE } = row;
   const isATM = sp === atm;
@@ -196,11 +197,19 @@ const StrikeRowOI = React.memo(function StrikeRowOI({
           {renderRowActions(row, "CE", onOpenChart, onOpenOrder)}
         </div>
       </td>
-      <td style={{ padding: "4px 8px", textAlign: "center", fontWeight: 700,
-        color:      isATM ? C.blue : isRes ? C.red : isSup ? C.green : C.text,
-        background: isATM ? "#1c2a3a" : undefined,
-      }}>
-        {sp}{isATM ? " ◆" : ""}
+      <td
+        title={unusual
+          ? [
+              unusual.CE ? `CE: ${unusual.CE.flags.join(", ")} · ${unusual.CE.volOiRatio.toFixed(2)}× Vol/OI · ${unusual.CE.interpretation}` : null,
+              unusual.PE ? `PE: ${unusual.PE.flags.join(", ")} · ${unusual.PE.volOiRatio.toFixed(2)}× Vol/OI · ${unusual.PE.interpretation}` : null,
+            ].filter(Boolean).join("\n")
+          : undefined}
+        style={{ padding: "4px 8px", textAlign: "center", fontWeight: 700, whiteSpace: "nowrap",
+          color:      isATM ? C.blue : isRes ? C.red : isSup ? C.green : C.text,
+          background: isATM ? "#1c2a3a" : unusual ? "rgba(210,153,34,0.08)" : undefined,
+        }}
+      >
+        {sp}{isATM ? " ◆" : ""}{unusual ? <span style={{ marginLeft: 3, fontSize: 10, color: C.yellow }}>🔥</span> : null}
       </td>
       <td style={{ padding: "4px 6px", textAlign: "right", color: C.green }}>{PE.openInterest?.toLocaleString() ?? "—"}</td>
       <td style={{
@@ -317,6 +326,19 @@ export const StrikeTable = React.memo(function StrikeTable({
     }
     return map;
   }, [snapshots, rows, timestamp, now]);
+
+  const unusualMap = useMemo(() => {
+    const sourceRows = rows.length ? rows : displayRows;
+    return detectUnusualActivity(sourceRows, {
+      minOi: 500,
+      minVolume: 500,
+      volOiThreshold: 1.5,
+      oiChangePctThreshold: 15,
+      maxItems: 6,
+      delta15mMap,
+      atm,
+    }).strikeMap;
+  }, [rows, displayRows, delta15mMap, atm]);
 
   const oiHeaders = useMemo(() => {
     const base = [
@@ -471,6 +493,7 @@ export const StrikeTable = React.memo(function StrikeTable({
                     oiInterval={oiInterval}
                     delta15m={delta15mMap.get(r.strikePrice)}
                     compact={compact}
+                    unusual={unusualMap.get(r.strikePrice) ?? null}
                     onOpenChart={onOpenChart}
                     onOpenOrder={onOpenOrder}
                   />

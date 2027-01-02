@@ -34,6 +34,7 @@ import { OIChart, DeltaOIChart } from "./ui/Charts.jsx";
 import { StrikeTable }        from "./ui/StrikeTable.jsx";
 import { InstitutionalPanel } from "./ui/InstitutionalPanel.jsx";
 import { BreakoutPanel }      from "./ui/BreakoutPanel.jsx";
+import { UnusualActivityPanel } from "./ui/UnusualActivityPanel.jsx";
 import { ExpiryCards }        from "./ui/ExpiryCards.jsx";
 import { MaxPainPcrTracker }  from "./ui/MaxPainPcrTracker.jsx";
 import { NextDaySignalPanel }  from "./ui/NextDaySignalPanel.jsx";
@@ -82,7 +83,7 @@ const TAB_GROUPS = [
   { id: "oi_iv",   label: "OI & IV",  tabs: ["oi", "doi", "oiTimeline", "ivTracker", "trend"] },
   { id: "chain",   label: "Chain",    tabs: ["table"] },
   { id: "charts",  label: "Charts",   tabs: ["candle", "optionPremium"] },
-  { id: "signals", label: "Signals",  tabs: ["breakout", "inst", "nextday"] },
+  { id: "signals", label: "Signals",  tabs: ["breakout", "unusual", "inst", "nextday"] },
   { id: "trade",   label: "Trade",    tabs: ["mock", "multiLegMock", "payoff"] },
   { id: "expiry",  label: "Expiries", tabs: ["expiry"] },
 ];
@@ -944,6 +945,7 @@ export default function App({ initialSymbol = null }) {
                 candle: "🕯️ Candle Chart",
                 optionPremium: "Option Premium",
                 breakout: `⚡ Breakouts${breakoutSignals.length ? ` (${breakoutSignals.length})` : ""}`,
+                unusual: "🔥 Unusual Vol/OI",
                 inst: "🧠 Smart Money",
                 nextday: "🔮 3:15 Next-Day Setup",
                 mock: `🧪 Mock Trading${mockTrading.trades.length ? ` (${mockTrading.stats.openCount > 0 ? `${mockTrading.stats.openCount} Open · ` : ""}${mockTrading.stats.netPnlRs >= 0 ? "+" : "-"}₹${Math.abs(Math.round(mockTrading.stats.netPnlRs))})` : ""}`,
@@ -1116,6 +1118,16 @@ export default function App({ initialSymbol = null }) {
                   {activeTab === "nextday" && instrument.symbol === "NIFTY" && <NextDaySignalPanel rows={rows} spot={underlyingValue}
                     timestamp={error ? null : rawData.timestamp} candles={candles} now={now} marketOpen={mktStatus?.open} expiry={activeExpiry} sig={sig} />}
                   {activeTab === "breakout" && <BreakoutPanel signals={breakoutSignals} fetchedAt={fetchedAt} />}
+                  {activeTab === "unusual" && (
+                    <UnusualActivityPanel
+                      rows={rows}
+                      atm={atm}
+                      snapshots={snapshots}
+                      timestamp={error ? null : rawData?.timestamp}
+                      now={now}
+                      onOpenChart={handleOpenStrikeChart}
+                    />
+                  )}
                   {activeTab === "mock" && <MockTradingPanel {...mockTrading} liveOrder={liveOrder} now={now} />}
                   {activeTab === "multiLegMock" && (
                     <MultiLegMockPanel
