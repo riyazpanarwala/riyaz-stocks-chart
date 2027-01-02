@@ -3,6 +3,7 @@
 import axios from "axios";
 
 const BASE_URL = "https://api.upstox.com/v3";
+const V2_BASE_URL = "https://api.upstox.com/v2";
 
 function getUpstoxHeaders() {
   const headers = {
@@ -58,7 +59,7 @@ export async function getUpstoxCandlesAction({
       if (!isValidDateString(date)) {
         return { error: true, message: "Invalid date format (expected YYYY-MM-DD)", data: { candles: [] } };
       }
-      url = `${BASE_URL}/market/timings/${encodeURIComponent(date)}`;
+      url = `${V2_BASE_URL}/market/timings/${encodeURIComponent(date)}`;
     } else {
       const rawKey = typeof instrumentKey === "string" ? instrumentKey.trim() : "";
       if (!rawKey) {
