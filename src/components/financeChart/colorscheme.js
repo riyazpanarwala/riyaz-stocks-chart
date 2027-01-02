@@ -76,7 +76,7 @@ export const getThemeColors = () => ({
   annotBull: getCssVar("--bull", "#1ec99a"),
   annotBear: getCssVar("--bear", "#f0506a"),
   annotVolume: getCssVar("--accent", "#00cff7"),
-  annotDefault: "#a78bfa",
+  annotDefault: getCssVar("--chart-annot-default", "#a78bfa"),
 
   // Position lines
   posTarget: getCssVar("--chart-pos-target", "rgba(30,201,154,1)"),
@@ -84,23 +84,44 @@ export const getThemeColors = () => ({
   posStop: getCssVar("--chart-pos-stop", "rgba(240,80,106,1)"),
   posStopBg: getCssVar("--chart-pos-stop-bg", "rgba(240,80,106,0.30)"),
   posEntry: getCssVar("--chart-pos-entry", "rgba(180,180,180,1)"),
-  posGain: "rgba(30,201,154,0.18)",
-  posLoss: "rgba(240,80,106,0.18)",
+  posGain: getCssVar("--chart-pos-gain", "rgba(30,201,154,0.18)"),
+  posLoss: getCssVar("--chart-pos-loss", "rgba(240,80,106,0.18)"),
   posTextGain: getCssVar("--bull", "#1ec99a"),
   posTextLoss: getCssVar("--bear", "#f0506a"),
   posEdgeFill: getCssVar("--surface-3", "#2a2e40"),
   posEdgeStroke: getCssVar("--tx-second", "#6a7290"),
+
+  // EMA overlays
+  ema9: getCssVar("--chart-ema-9", "#38bdf8"),
+  ema20: getCssVar("--chart-ema-20", "#c084fc"),
+  ema50: getCssVar("--chart-ema-50", "#f59e0b"),
+  ema200: getCssVar("--chart-ema-200", "#f43f5e"),
+
+  // Key levels & legend pill
+  pillBg: getCssVar("--chart-pill-bg", "rgba(12,14,20,0.82)"),
+  pillBorder: getCssVar("--chart-pill-border", "rgba(255,255,255,0.10)"),
+  klPdh: getCssVar("--chart-kl-pdh", "#22c55e"),
+  klPdl: getCssVar("--chart-kl-pdl", "#ef4444"),
+  klPivot: getCssVar("--chart-kl-pivot", "#eab308"),
+  klPdc: getCssVar("--chart-kl-pdc", "#94a3b8"),
+  klR1: getCssVar("--chart-kl-r1", "#f97316"),
+  klS1: getCssVar("--chart-kl-s1", "#06b6d4"),
+
+  // Late-session dots & corporate event badges
+  dotBullStroke: getCssVar("--chart-dot-bull-stroke", "#bbf7d0"),
+  dotBearStroke: getCssVar("--chart-dot-bear-stroke", "#fecaca"),
+  eventDivStroke: getCssVar("--chart-event-div-stroke", "#064e3b"),
+  eventSplitFill: getCssVar("--chart-event-split-fill", "#8b5cf6"),
+  eventSplitStroke: getCssVar("--chart-event-split-stroke", "#4c1d95"),
 
   // Angle overlay
   angleStroke: getCssVar("--accent", "rgba(0,207,247,0.70)"),
   angleText: getCssVar("--tx-primary", "#d8dce8"),
 
   surface3: getCssVar("--surface-3", "#1f2436"),
+  accent: getCssVar("--accent", "#38bdf8"),
   accentSoft: getCssVar("--accent-soft", "rgba(56,189,248,0.12)"),
-
-  accent: getCssVar("--accent", "#00cff7"),
-  accentSoft: getCssVar("--accent-soft", "rgba(0,207,247,0.08)"),
-  accentGlow: getCssVar("--accent-glow", "rgba(0,207,247,0.18)"),
+  accentGlow: getCssVar("--accent-glow", "rgba(56,189,248,0.30)"),
 });
 
 // Default export for backward compatibility (calls function once)

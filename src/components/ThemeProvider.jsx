@@ -9,6 +9,9 @@ export default function ThemeProvider({ children }) {
     const saved = localStorage.getItem("theme") || "dark";
     setTheme(saved);
     document.documentElement.setAttribute("data-theme", saved);
+    window.dispatchEvent(new CustomEvent("themechange", {
+      detail: { theme: saved },
+    }));
   }, []);
 
   const toggle = () => {

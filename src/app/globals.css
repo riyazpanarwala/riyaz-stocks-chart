@@ -89,6 +89,34 @@
   --chart-pos-stop:        rgba(248,81,73,1);
   --chart-pos-stop-bg:     rgba(248,81,73,0.30);
   --chart-pos-entry:       rgba(148,163,184,1);
+  --chart-pos-gain:        rgba(30,201,154,0.18);
+  --chart-pos-loss:        rgba(240,80,106,0.18);
+
+  --chart-vwap:            #f5a623;
+  --chart-vwap-price:      #d8dce8;
+  --chart-vwap-band:       #a78bfa;
+  --chart-vwap-outer-band: #6a7290;
+  --chart-annot-default:   #a78bfa;
+
+  --chart-ema-9:           #38bdf8;
+  --chart-ema-20:          #c084fc;
+  --chart-ema-50:          #f59e0b;
+  --chart-ema-200:         #f43f5e;
+
+  --chart-pill-bg:         rgba(12,14,20,0.82);
+  --chart-pill-border:     rgba(255,255,255,0.10);
+  --chart-kl-pdh:          #22c55e;
+  --chart-kl-pdl:          #ef4444;
+  --chart-kl-pivot:        #eab308;
+  --chart-kl-pdc:          #94a3b8;
+  --chart-kl-r1:           #f97316;
+  --chart-kl-s1:           #06b6d4;
+
+  --chart-dot-bull-stroke: #bbf7d0;
+  --chart-dot-bear-stroke: #fecaca;
+  --chart-event-div-stroke: #064e3b;
+  --chart-event-split-fill: #8b5cf6;
+  --chart-event-split-stroke: #4c1d95;
 
   /* ── Radii ── */
   --radius-xs: 4px;
@@ -185,6 +213,34 @@
   --chart-pos-stop:        rgba(220,38,38,1);
   --chart-pos-stop-bg:     rgba(220,38,38,0.25);
   --chart-pos-entry:       rgba(100,116,139,1);
+  --chart-pos-gain:        rgba(5,150,105,0.14);
+  --chart-pos-loss:        rgba(220,38,38,0.14);
+
+  --chart-vwap:            #b45309;
+  --chart-vwap-price:      #0f172a;
+  --chart-vwap-band:       #6d28d9;
+  --chart-vwap-outer-band: #475569;
+  --chart-annot-default:   #6d28d9;
+
+  --chart-ema-9:           #0284c7;
+  --chart-ema-20:          #7c3aed;
+  --chart-ema-50:          #b45309;
+  --chart-ema-200:         #be123c;
+
+  --chart-pill-bg:         rgba(255,255,255,0.92);
+  --chart-pill-border:     rgba(15,23,42,0.14);
+  --chart-kl-pdh:          #15803d;
+  --chart-kl-pdl:          #b91c1c;
+  --chart-kl-pivot:        #a16207;
+  --chart-kl-pdc:          #475569;
+  --chart-kl-r1:           #c2410c;
+  --chart-kl-s1:           #0e7490;
+
+  --chart-dot-bull-stroke: #14532d;
+  --chart-dot-bear-stroke: #7f1d1d;
+  --chart-event-div-stroke: #047857;
+  --chart-event-split-fill: #7c3aed;
+  --chart-event-split-stroke: #5b21b6;
 
   /* ── Theme toggle button ── */
   --toggle-bg:      var(--surface-2);
