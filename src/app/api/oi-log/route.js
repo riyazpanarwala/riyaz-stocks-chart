@@ -3,7 +3,18 @@ import { appendOiSnapshot } from "../../../lib/server/oiHistoryLogger.js";
 
 export const dynamic = "force-dynamic";
 
+const MAX_OI_LOG_ROWS = 500;
+const MAX_OI_LOG_BYTES = 1024 * 1024; // 1 MB
+
 export async function POST(request) {
+  const contentLength = Number(request.headers.get("content-length") || 0);
+  if (contentLength > MAX_OI_LOG_BYTES) {
+    return NextResponse.json(
+      { ok: false, error: "Payload too large." },
+      { status: 413, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   let body;
   try {
     body = await request.json();
@@ -20,6 +31,12 @@ export async function POST(request) {
     return NextResponse.json(
       { ok: false, error: "symbol and non-empty rows are required." },
       { status: 400, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+  if (rows.length > MAX_OI_LOG_ROWS) {
+    return NextResponse.json(
+      { ok: false, error: `Too many rows (max ${MAX_OI_LOG_ROWS}).` },
+      { status: 413, headers: { "Cache-Control": "no-store" } },
     );
   }
 

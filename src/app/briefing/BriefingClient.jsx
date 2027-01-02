@@ -5,10 +5,6 @@ import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   FiLock,
-  FiKey,
-  FiEye,
-  FiEyeOff,
-  FiShield,
   FiRefreshCw,
   FiExternalLink,
   FiCheck,
@@ -27,6 +23,7 @@ import {
   lockScreenerAccessAction,
 } from "../actions/screenerAuth.js";
 import AppNavbar from "../../components/AppNavbar";
+import PasscodeGate from "../../components/PasscodeGate/PasscodeGate.jsx";
 import "./Briefing.scss";
 
 export default function BriefingClient() {
@@ -34,7 +31,6 @@ export default function BriefingClient() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [passcode, setPasscode] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState("");
   const [isVerifying, startVerifyTransition] = useTransition();
 
@@ -135,59 +131,26 @@ export default function BriefingClient() {
     URL.revokeObjectURL(url);
   };
 
-  // ── Render Lock Screen if Unauthenticated ─────────────────────────
-  if (!isAuthenticated && !isCheckingAuth) {
+  // ── Render Checking / Lock Screen if Unauthenticated ──────────────
+  if (isCheckingAuth || !isAuthenticated) {
     return (
       <div className="briefing-page">
         <AppNavbar title="AI Pre-Market & Daily Briefing" />
-
-        <div className="briefing-lock-screen">
-          <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="lock-card"
-          >
-            <div className="lock-icon-badge">
-              <FiShield size={28} />
-            </div>
-            <h2 className="lock-title">Protected AI Briefing</h2>
-            <p className="lock-subtitle">
-              Enter your access passcode to view AI-synthesized pre-market intelligence, swing setups, and institutional breadth.
-            </p>
-
-            <form onSubmit={handlePasscodeSubmit}>
-              <div className="lock-input-wrap">
-                <FiKey className="lock-field-icon" size={16} />
-                <input
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Enter access passcode…"
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  autoFocus
-                  required
-                />
-                <button
-                  type="button"
-                  className="lock-eye-btn"
-                  onClick={() => setShowPassword((p) => !p)}
-                  title={showPassword ? "Hide passcode" : "Show passcode"}
-                >
-                  {showPassword ? <FiEyeOff size={16} /> : <FiEye size={16} />}
-                </button>
-              </div>
-
-              {authError && <div className="lock-error-msg">{authError}</div>}
-
-              <button
-                type="submit"
-                className="lock-submit-btn"
-                disabled={isVerifying || !passcode.trim()}
-              >
-                {isVerifying ? "Verifying…" : "Unlock AI Briefing"}
-              </button>
-            </form>
-          </motion.div>
-        </div>
+        <PasscodeGate
+          isChecking={isCheckingAuth}
+          loadingText="Verifying briefing access…"
+          title="Protected AI Briefing"
+          subtitle="Enter your access passcode to view AI-synthesized pre-market intelligence, swing setups, and institutional breadth."
+          buttonLabel="Unlock AI Briefing"
+          passcode={passcode}
+          onPasscodeChange={(val) => {
+            setPasscode(val);
+            if (authError) setAuthError("");
+          }}
+          onSubmit={handlePasscodeSubmit}
+          error={authError}
+          isSubmitting={isVerifying}
+        />
       </div>
     );
   }
@@ -210,6 +173,7 @@ export default function BriefingClient() {
             type="button"
             onClick={handleLock}
             className="nav-lock-btn"
+            aria-label="Lock Session"
             title="Lock Session"
           >
             <FiLock size={12} /> Lock

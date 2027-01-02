@@ -526,10 +526,24 @@ header {
   border-radius: var(--radius-md); box-shadow: 0 12px 32px rgba(var(--shadow-color), .3);
 }
 .chart-action-popover .custom-button { width: 100%; text-align: left; justify-content: flex-start; border-color: transparent !important; color: var(--tx-primary) !important; }
-.chart-shell button:focus-visible, .chart-shell a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:focus-visible, a:focus-visible, [role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chart-shell .grid-item { min-width: 0; max-width: 100%; }
 .chart-shell .grid-item > div { max-width: 100%; }
 .chart-shell .react-select__control { max-width: 100%; }
+.split-chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.split-chart-grid-4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (max-width: 900px) {
+  .split-chart-grid-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (max-width: 768px) {
   .chart-shell .grid-item, .chart-shell .grid-item > div { width: 100%; }
   .chart-shell .grid-item .react-select__control { width: 100%; min-width: 0; }

@@ -606,14 +606,16 @@ const CandleStickChart = () => {
                 >
                   🔍 Screener
                 </Link>
-                <Link
-                  href={companyObj?.symbol ? `/optionchain?symbol=${encodeURIComponent(companyObj.symbol)}` : "/optionchain"}
-                  className="custom-button"
-                  aria-label="Open NSE Option Chain Analysis"
-                  style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
-                >
-                  📊 Option Chain
-                </Link>
+                {!(isFO && companyObj?.symbol) && (
+                  <Link
+                    href={companyObj?.symbol ? `/optionchain?symbol=${encodeURIComponent(companyObj.symbol)}` : "/optionchain"}
+                    className="custom-button"
+                    aria-label="Open NSE Option Chain Analysis"
+                    style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
+                  >
+                    📊 Option Chain
+                  </Link>
+                )}
                 <Link
                   href={companyObj?.symbol ? `/TradingView?symbol=${indexObj?.value === "BSE_EQ" ? "BSE" : "NSE"}:${encodeURIComponent(companyObj.symbol)}` : "/TradingView"}
                   className="custom-button"
@@ -621,6 +623,14 @@ const CandleStickChart = () => {
                   style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
                 >
                   ⚡ TradingView
+                </Link>
+                <Link
+                  href="/TradingView/forex"
+                  className="custom-button"
+                  aria-label="Open TradingView Forex Heatmap"
+                  style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}
+                >
+                  🌍 Forex Heatmap
                 </Link>
                 <Link
                   href="/briefing"
@@ -712,17 +722,9 @@ const CandleStickChart = () => {
             {candleData.length ? (
               <FullScreen handle={handle}>
                 <div
-                  style={
+                  className={
                     layoutMode !== "single" && upstoxKey
-                      ? {
-                          display: "grid",
-                          gridTemplateColumns:
-                            layoutMode === "split4"
-                              ? "repeat(2, minmax(0, 1fr))"
-                              : "repeat(auto-fit, minmax(460px, 1fr))",
-                          gap: 12,
-                          alignItems: "stretch",
-                        }
+                      ? `split-chart-grid${layoutMode === "split4" ? " split-chart-grid-4" : ""}`
                       : undefined
                   }
                 >

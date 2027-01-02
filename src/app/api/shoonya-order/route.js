@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
-import { buildShoonyaBody } from "../../../lib/server/shoonyaHttp.js";
+import { callShoonya } from "../../../lib/server/shoonyaHttp.js";
 
 export const runtime = "nodejs";
 
-const SHOONYA_API = "https://api.shoonya.com/NorenWClientAPI";
 const VALID_EXCH = new Set(["NFO", "BFO", "MCX", "NSE", "BSE"]);
 const VALID_PRD = new Set(["M", "I", "C"]);
 const VALID_PRCTYP = new Set(["LMT", "MKT", "SL-LMT", "SL-MKT"]);
@@ -16,21 +15,6 @@ function cleanupRecentKeys(now) {
   for (const [k, ts] of recentClientKeys.entries()) {
     if (now - ts > IDEMPOTENCY_TTL_MS) recentClientKeys.delete(k);
   }
-}
-
-async function callShoonya(endpoint, payload, accessToken, timeoutMs = 12000) {
-  const body = buildShoonyaBody(payload, accessToken);
-  const response = await fetch(`${SHOONYA_API}/${endpoint}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body,
-    cache: "no-store",
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!response.ok) {
-    throw new Error(`Shoonya ${endpoint} HTTP ${response.status}`);
-  }
-  return response.json();
 }
 
 function getAuth() {
@@ -179,16 +163,21 @@ export async function POST(request) {
         return NextResponse.json({ ok: false, error: "Invalid product or price type." }, { status: 400 });
       }
 
-      if (clientOrderKey) {
+      const validClientKey =
+        typeof clientOrderKey === "string" && clientOrderKey.trim().length > 0 && clientOrderKey.trim().length <= 128
+          ? clientOrderKey.trim()
+          : null;
+
+      if (validClientKey) {
         const now = Date.now();
         cleanupRecentKeys(now);
-        if (recentClientKeys.has(clientOrderKey)) {
+        if (recentClientKeys.has(validClientKey)) {
           return NextResponse.json(
             { ok: false, error: "Duplicate order blocked (already submitted within the last 60s)." },
             { status: 409 },
           );
         }
-        recentClientKeys.set(clientOrderKey, now);
+        recentClientKeys.set(validClientKey, now);
       }
 
       const payload = {
@@ -211,7 +200,7 @@ export async function POST(request) {
 
       const res = await callShoonya("PlaceOrder", payload, auth.accessToken);
       if (res?.stat !== "Ok" || !res?.norenordno) {
-        if (clientOrderKey) recentClientKeys.delete(clientOrderKey);
+        if (validClientKey) recentClientKeys.delete(validClientKey);
         return NextResponse.json(
           { ok: false, error: res?.emsg || "Shoonya rejected PlaceOrder", raw: res },
           { status: 502 },
@@ -286,7 +275,7 @@ export async function POST(request) {
           exch,
           tsym,
           qty: String(Math.floor(Number(qty))),
-          prc: prctyp === "MKT" ? "0" : String(prc),
+          prc: prctyp === "MKT" || prctyp === "SL-MKT" ? "0" : String(prc),
           dscqty: "0",
           prd,
           trantype: "S",

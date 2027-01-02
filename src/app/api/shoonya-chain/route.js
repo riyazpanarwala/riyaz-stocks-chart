@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
-import { buildShoonyaBody } from "../../../lib/server/shoonyaHttp.js";
+import { callShoonya } from "../../../lib/server/shoonyaHttp.js";
 import { appendOiSnapshot } from "../../../lib/server/oiHistoryLogger.js";
 
 export const runtime = "nodejs";
-
-const SHOONYA_API = "https://api.shoonya.com/NorenWClientAPI";
 
 const INDIA_VIX_TOKEN = { exch: "NSE", token: "26017", key: "NSE|26017" };
 
@@ -33,21 +31,6 @@ const MCX_COMMODITIES = new Set([
   "LEAD",
   "NICKEL",
 ]);
-
-async function callShoonya(endpoint, payload, accessToken, timeoutMs = 15000) {
-  const body = buildShoonyaBody(payload, accessToken);
-  const response = await fetch(`${SHOONYA_API}/${endpoint}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body,
-    cache: "no-store",
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!response.ok) {
-    throw new Error(`Shoonya ${endpoint} HTTP error ${response.status}`);
-  }
-  return response.json();
-}
 
 function parseShoonyaExpiry(exdStr) {
   if (!exdStr || typeof exdStr !== "string") return Number.POSITIVE_INFINITY;

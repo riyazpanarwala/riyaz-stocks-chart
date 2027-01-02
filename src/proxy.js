@@ -47,10 +47,16 @@ export async function proxy(request) {
   const { pathname } = request.nextUrl;
 
   // Paths requiring protection
-  const isShoonyaRoute = pathname.startsWith("/api/shoonya-");
+  // Exempt OAuth callback so external Shoonya redirects can complete code exchange
+  const isOAuthCallback = pathname === "/api/shoonya-callback";
+  const isShoonyaRoute = pathname.startsWith("/api/shoonya-") && !isOAuthCallback;
+  const isProtectedApiRoute =
+    pathname === "/api/option-premium"
+    || pathname === "/api/btst-scan"
+    || pathname === "/api/oi-log";
   const protectAll = process.env.PROTECT_ALL_ROUTES === "true";
 
-  if (!isShoonyaRoute && !protectAll) {
+  if (isOAuthCallback || (!isShoonyaRoute && !isProtectedApiRoute && !protectAll)) {
     return NextResponse.next();
   }
 

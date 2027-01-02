@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server";
-import { buildShoonyaBody } from "../../../lib/server/shoonyaHttp.js";
-
-const SHOONYA_API = "https://api.shoonya.com/NorenWClientAPI";
+import { callShoonya } from "../../../lib/server/shoonyaHttp.js";
 
 const INTERVALS = Object.freeze({
   "1m": 1,
@@ -36,16 +34,7 @@ function formatShoonyaExpiryTag(expiry) {
 }
 
 async function searchShoonya(uid, accessToken, stext, exch = "NFO") {
-  const body = buildShoonyaBody({ uid, exch, stext }, accessToken);
-  const response = await fetch(`${SHOONYA_API}/SearchScrip`, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain", Accept: "application/json" },
-    body,
-    cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
-  });
-
-  const payload = await response.json();
+  const payload = await callShoonya("SearchScrip", { uid, exch, stext }, accessToken, 20_000, "text/plain");
   if (payload?.stat === "Ok" && Array.isArray(payload.values)) {
     return payload.values;
   }
@@ -124,7 +113,8 @@ async function getTimePriceSeries({ uid, accessToken, token, intervalId, exch = 
   const windowDays = intervalId === "1m" ? 3 : intervalId === "3m" || intervalId === "5m" ? 7 : 30;
   const startTime = endTime - windowDays * 24 * 60 * 60;
 
-  const body = buildShoonyaBody(
+  const payload = await callShoonya(
+    "TPSeries",
     {
       uid,
       exch,
@@ -134,19 +124,12 @@ async function getTimePriceSeries({ uid, accessToken, token, intervalId, exch = 
       intrv,
     },
     accessToken,
+    20_000,
+    "text/plain",
   );
 
-  const response = await fetch(`${SHOONYA_API}/TPSeries`, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain", Accept: "application/json" },
-    body,
-    cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
-  });
-
-  const payload = await response.json();
-  if (!response.ok || !Array.isArray(payload)) {
-    throw new Error(payload?.emsg || `Shoonya candle request failed (${response.status}).`);
+  if (!Array.isArray(payload)) {
+    throw new Error(payload?.emsg || "Shoonya candle request failed.");
   }
   return payload;
 }

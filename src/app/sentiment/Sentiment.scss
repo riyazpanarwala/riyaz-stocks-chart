@@ -8,47 +8,6 @@
   padding-bottom: 60px;
 }
 
-/* ── Top Navigation Bar ── */
-.sentiment-nav {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 14px 28px;
-  background: var(--surface-1, #111824);
-  border-bottom: 1px solid var(--bd-dim, rgba(255, 255, 255, 0.08));
-  position: sticky;
-  top: 0;
-  z-index: 50;
-  backdrop-filter: blur(8px);
-}
-
-.sentiment-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  text-decoration: none;
-  color: inherit;
-
-  h1 {
-    font-size: 1.25rem;
-    font-weight: 700;
-    margin: 0;
-    background: linear-gradient(90deg, #3b82f6, #8b5cf6, #ec4899);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-}
-
-.sentiment-nav-links {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
 .nav-pill-link {
   display: inline-flex;
   align-items: center;
