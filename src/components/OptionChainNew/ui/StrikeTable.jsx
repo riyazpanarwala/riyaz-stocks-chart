@@ -77,15 +77,15 @@ function getStrikeBuildup(row, atm, oi15m = null) {
   }
 }
 
-function renderPriceWithAtp(leg) {
+function renderPriceWithAtp(leg, compact = false) {
   const lp = leg?.lastPrice ?? 0;
   const ap = leg?.averagePrice ?? 0;
-  const hasAtp = ap > 0;
+  const hasAtp = !compact && ap > 0;
   const aboveAtp = hasAtp && lp >= ap;
 
   const bid = leg?.bidprice ?? 0;
   const ask = leg?.askPrice ?? 0;
-  const hasSpread = bid > 0 && ask > 0 && ask >= bid;
+  const hasSpread = !compact && bid > 0 && ask > 0 && ask >= bid;
   const mid = hasSpread ? (bid + ask) / 2 : 0;
   const spreadPct = mid > 0 ? ((ask - bid) / mid) * 100 : null;
   const spreadColor = spreadPct == null ? C.muted : spreadPct <= 0.5 ? C.green : spreadPct <= 1.5 ? C.yellow : C.red;
@@ -165,7 +165,7 @@ function renderRowActions(row, side, onOpenChart, onOpenOrder) {
 }
 
 const StrikeRowOI = React.memo(function StrikeRowOI({
-  row, atm, sig, oiInterval = "today", delta15m = null, onOpenChart, onOpenOrder,
+  row, atm, sig, oiInterval = "today", delta15m = null, compact = false, onOpenChart, onOpenOrder,
 }) {
   const { strikePrice: sp, CE, PE } = row;
   const isATM = sp === atm;
@@ -192,7 +192,7 @@ const StrikeRowOI = React.memo(function StrikeRowOI({
       </td>
       <td style={{ padding: "4px 6px", textAlign: "right", color: C.text }}>
         <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 2 }}>
-          {renderPriceWithAtp(CE)}
+          {renderPriceWithAtp(CE, compact)}
           {renderRowActions(row, "CE", onOpenChart, onOpenOrder)}
         </div>
       </td>
@@ -212,13 +212,15 @@ const StrikeRowOI = React.memo(function StrikeRowOI({
       </td>
       <td style={{ padding: "4px 6px", textAlign: "right", color: C.text }}>
         <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "flex-end", gap: 2 }}>
-          {renderPriceWithAtp(PE)}
+          {renderPriceWithAtp(PE, compact)}
           {renderRowActions(row, "PE", onOpenChart, onOpenOrder)}
         </div>
       </td>
-      <td style={{ padding: "4px 6px", textAlign: "right", color: buColor, whiteSpace: "nowrap", fontSize: 10 }}>
-        {buLabel}
-      </td>
+      {!compact && (
+        <td style={{ padding: "4px 6px", textAlign: "right", color: buColor, whiteSpace: "nowrap", fontSize: 10 }}>
+          {buLabel}
+        </td>
+      )}
     </tr>
   );
 });
@@ -278,6 +280,7 @@ export const StrikeTable = React.memo(function StrikeTable({
 }) {
   const [viewMode, setViewMode] = useState("oi"); // "oi" | "greeks" | "diff"
   const [oiInterval, setOiInterval] = useState("today"); // "today" | "15m"
+  const [compact, setCompact] = useState(true);
 
   // Compute 15-minute delta map from snapshots nearest 15 minutes anchored to current observation
   const delta15mMap = useMemo(() => {
@@ -315,16 +318,18 @@ export const StrikeTable = React.memo(function StrikeTable({
     return map;
   }, [snapshots, rows, timestamp, now]);
 
-  const oiHeaders = useMemo(() => [
-    "Call OI (Bets)",
-    oiInterval === "15m" ? "⚡ Call 15m ΔOI" : "Call ΔOI (Today)",
-    "Call Price",
-    "STRIKE",
-    "Put OI (Bets)",
-    oiInterval === "15m" ? "⚡ Put 15m ΔOI" : "Put ΔOI (Today)",
-    "Put Price",
-    "What's Happening",
-  ], [oiInterval]);
+  const oiHeaders = useMemo(() => {
+    const base = [
+      "Call OI (Bets)",
+      oiInterval === "15m" ? "⚡ Call 15m ΔOI" : "Call ΔOI (Today)",
+      "Call Price",
+      "STRIKE",
+      "Put OI (Bets)",
+      oiInterval === "15m" ? "⚡ Put 15m ΔOI" : "Put ΔOI (Today)",
+      "Put Price",
+    ];
+    return compact ? base : [...base, "What's Happening"];
+  }, [oiInterval, compact]);
 
   const greeksHeaders = [
     "Call IV", "Call Delta (Δ)", "Call Theta (₹/lot)", "STRIKE",
@@ -402,6 +407,19 @@ export const StrikeTable = React.memo(function StrikeTable({
               >
                 ⚡ 15m Velocity
               </button>
+              <button
+                type="button"
+                onClick={() => setCompact((v) => !v)}
+                title={compact ? "Switch to Full density (show spread %, ATP/VWAP, and buildup labels)" : "Switch to Compact density (hide extra sub-labels)"}
+                style={{
+                  padding: "3px 8px", borderRadius: 4, border: "none", cursor: "pointer",
+                  fontSize: 10, fontWeight: 600, fontFamily: "'IBM Plex Mono',monospace",
+                  background: !compact ? "#14253d" : "transparent",
+                  color: !compact ? C.blue : C.muted,
+                }}
+              >
+                {compact ? "Compact" : "Full"}
+              </button>
             </div>
           )}
         </div>
@@ -452,6 +470,7 @@ export const StrikeTable = React.memo(function StrikeTable({
                     sig={sig}
                     oiInterval={oiInterval}
                     delta15m={delta15mMap.get(r.strikePrice)}
+                    compact={compact}
                     onOpenChart={onOpenChart}
                     onOpenOrder={onOpenOrder}
                   />
