@@ -2,6 +2,7 @@
 import React from "react";
 import { GenericChartComponent } from "@riyazpanarwala/core";
 import { corporateActionDate } from "../utils/corporateActionDate.js";
+import { getThemeColors } from "./colorscheme.js";
 
 /**
  * Extracts a formatted YYYY-MM-DD date string from an event object or fallback.
@@ -39,6 +40,7 @@ export default class CorporateEventsChart extends React.Component {
 
     const { yScale, height } = chartConfig;
     const { onSelectEvent } = this.props;
+    const colors = getThemeColors();
 
     // Filter points in current plotData that contain corporate action events
     const eventsData = plotData.filter(
@@ -118,7 +120,7 @@ export default class CorporateEventsChart extends React.Component {
                   y1={candleLowY + 2}
                   x2={xPos}
                   y2={badgeY - radius - 2}
-                  stroke={hasSplit ? "#8b5cf6" : "#10b981"}
+                  stroke={hasSplit ? colors.eventSplitFill : colors.bull}
                   strokeDasharray="2,2"
                   strokeWidth={1}
                   opacity={0.45}
@@ -149,8 +151,8 @@ export default class CorporateEventsChart extends React.Component {
                     cx={divX}
                     cy={badgeY}
                     r={radius}
-                    fill="#10b981"
-                    stroke="#064e3b"
+                    fill={colors.bull}
+                    stroke={colors.eventDivStroke}
                     strokeWidth={1.2}
                   />
                   <text
@@ -194,8 +196,8 @@ export default class CorporateEventsChart extends React.Component {
                     cx={splitX}
                     cy={badgeY}
                     r={radius}
-                    fill="#8b5cf6"
-                    stroke="#4c1d95"
+                    fill={colors.eventSplitFill}
+                    stroke={colors.eventSplitStroke}
                     strokeWidth={1.2}
                   />
                   <text

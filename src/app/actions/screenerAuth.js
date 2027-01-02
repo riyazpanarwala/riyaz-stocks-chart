@@ -4,6 +4,20 @@ import { cookies } from "next/headers.js";
 import crypto from "node:crypto";
 
 const COOKIE_NAME = "screener_access_token";
+const MAX_FAILED_ATTEMPTS = 10;
+const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
+let failedVerifyState = { count: 0, resetAt: 0 };
+
+/**
+ * Constant-time string comparison using Node's crypto.timingSafeEqual.
+ */
+function safeEqualString(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 /**
  * Returns the secret salt configured in the environment for HMAC token signing.
@@ -65,7 +79,7 @@ export async function checkScreenerAccessAction() {
       generateTokenForPasscode(p, salt)
     );
 
-    const isValid = validTokens.includes(token);
+    const isValid = validTokens.some((valid) => safeEqualString(valid, token));
     return { authenticated: isValid };
   } catch (error) {
     console.error("[checkScreenerAccessAction] Error:", error);
@@ -91,19 +105,33 @@ export async function verifyScreenerAccessAction(rawPasscode) {
       };
     }
 
+    const now = Date.now();
+    if (now > failedVerifyState.resetAt) {
+      failedVerifyState = { count: 0, resetAt: now + LOCKOUT_WINDOW_MS };
+    }
+    if (failedVerifyState.count >= MAX_FAILED_ATTEMPTS) {
+      return {
+        success: false,
+        error: "Too many failed attempts. Please wait a few minutes and try again.",
+      };
+    }
+
     const passcode = (rawPasscode || "").trim();
     if (!passcode) {
       return { success: false, error: "Please enter an access passcode." };
     }
 
-    const matched = authorizedList.find((p) => p === passcode);
+    const matched = authorizedList.find((p) => safeEqualString(p, passcode));
 
     if (!matched) {
+      failedVerifyState.count += 1;
       return {
         success: false,
         error: "Invalid passcode. Please check and try again.",
       };
     }
+
+    failedVerifyState = { count: 0, resetAt: 0 };
 
     const token = generateTokenForPasscode(matched, salt);
     const cookieStore = await cookies();

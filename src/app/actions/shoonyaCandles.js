@@ -4,9 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { getUpstoxCandlesAction } from "./upstox.js";
 import { getFinanceDataAction } from "./finance.js";
-import { buildShoonyaBody } from "../../lib/server/shoonyaHttp.js";
-
-const SHOONYA_API = "https://api.shoonya.com/NorenWClientAPI";
+import { callShoonya } from "../../lib/server/shoonyaHttp.js";
 
 // Cached ISIN-to-Symbol and Exchange|Symbol-to-ISIN mappings (supports INE... equities and INF... ETFs)
 let isinMap = null;
@@ -67,8 +65,30 @@ function getInstrumentBySymbol(symbol, exch = "NSE") {
   return symbolMap.get(`${upperExch}|${upperSym}`) || symbolMap.get(upperSym) || null;
 }
 
-// In-memory token lookup cache to eliminate redundant SearchScrip calls
+// In-memory token lookup cache with TTL and size cap to prevent stale MCX futures tokens
 const scripTokenCache = new Map();
+const MAX_SCRIP_CACHE_ENTRIES = 500;
+const SCRIP_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h for equities
+const MCX_CACHE_TTL_MS = 12 * 60 * 60 * 1000;   // 12h for futures/MCX
+
+function getCachedScripToken(cacheKey) {
+  const entry = scripTokenCache.get(cacheKey);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    scripTokenCache.delete(cacheKey);
+    return null;
+  }
+  return entry.value;
+}
+
+function setCachedScripToken(cacheKey, value, exch) {
+  if (scripTokenCache.size >= MAX_SCRIP_CACHE_ENTRIES) {
+    const oldestKey = scripTokenCache.keys().next().value;
+    if (oldestKey !== undefined) scripTokenCache.delete(oldestKey);
+  }
+  const ttl = exch === "MCX" ? MCX_CACHE_TTL_MS : SCRIP_CACHE_TTL_MS;
+  scripTokenCache.set(cacheKey, { value, expiresAt: Date.now() + ttl });
+}
 
 const KNOWN_INDICES = Object.freeze({
   "NIFTY 50": { exch: "NSE", token: "26000", sym: "NSE:Nifty 50", upstoxKey: "NSE_INDEX|Nifty 50", yahooSymbol: "^NSEI" },
@@ -122,21 +142,6 @@ function resolveYahooSymbol(instrumentKey) {
   return exch === "BSE" ? `${bseCode || symbol}.BO` : `${symbol}.NS`;
 }
 
-async function callShoonya(endpoint, payload, accessToken, timeoutMs = 15000) {
-  const body = buildShoonyaBody(payload, accessToken);
-  const response = await fetch(`${SHOONYA_API}/${endpoint}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-    body,
-    cache: "no-store",
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!response.ok) {
-    throw new Error(`Shoonya ${endpoint} HTTP ${response.status}`);
-  }
-  return response.json();
-}
-
 /**
  * Resolves symbol, exchange, token, and tsym for Shoonya.
  */
@@ -164,8 +169,9 @@ async function resolveShoonyaTarget(rawKey, uid, accessToken) {
   const yahooSymbol = exch === "MCX" ? null : exch === "BSE" ? `${bseCode || symbol}.BO` : `${symbol}.NS`;
 
   const cacheKey = `${exch}|${symbol}`;
-  if (scripTokenCache.has(cacheKey)) {
-    return { ...scripTokenCache.get(cacheKey), yahooSymbol };
+  const cached = getCachedScripToken(cacheKey);
+  if (cached) {
+    return { ...cached, yahooSymbol };
   }
 
   // 3. SearchScrip on Shoonya
@@ -195,7 +201,7 @@ async function resolveShoonyaTarget(rawKey, uid, accessToken) {
           sym: `${exch}:${match.tsym}`,
           yahooSymbol,
         };
-        scripTokenCache.set(cacheKey, resolved);
+        setCachedScripToken(cacheKey, resolved, exch);
         return resolved;
       }
     }
@@ -235,16 +241,27 @@ function toIsoFromShoonyaTime(timeStr) {
 /**
  * Fallback to Yahoo Finance when Shoonya and Upstox both have incomplete or missing data.
  */
-async function fallbackToYahooFinance(yahooSymbol, { interval, fromDate, toDate } = {}) {
+async function fallbackToYahooFinance(yahooSymbol, { interval, apiInterval, fromDate, toDate } = {}) {
   if (!yahooSymbol) return null;
 
   try {
-    const yfInterval = interval === "days" ? "1d" : interval === "weeks" ? "1wk" : interval === "months" ? "1mo" : "1d";
     const isIntraday =
       interval === "minutes" ||
       interval === "hours" ||
       interval === "1minute" ||
       interval === "30minute";
+
+    let yfInterval = "1d";
+    if (interval === "weeks") yfInterval = "1wk";
+    else if (interval === "months") yfInterval = "1mo";
+    else if (interval === "1minute") yfInterval = "1m";
+    else if (interval === "30minute") yfInterval = "30m";
+    else if (interval === "hours") yfInterval = "60m";
+    else if (interval === "minutes") {
+      const m = Number(apiInterval) || 5;
+      yfInterval = m <= 1 ? "1m" : m <= 2 ? "2m" : m <= 5 ? "5m" : m <= 15 ? "15m" : m <= 30 ? "30m" : "60m";
+    }
+
     const resolvedFromDate =
       fromDate ||
       new Date(Date.now() - (isIntraday ? 5 : 365) * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -262,7 +279,7 @@ async function fallbackToYahooFinance(yahooSymbol, { interval, fromDate, toDate 
         .map((q) => {
           const d = new Date(q.date);
           const iso = !Number.isNaN(d.getTime())
-            ? d.toISOString().slice(0, 10) + "T00:00:00+05:30"
+            ? (isIntraday ? d.toISOString() : d.toISOString().slice(0, 10) + "T00:00:00+05:30")
             : String(q.date);
           return [
             iso,
@@ -333,7 +350,7 @@ async function executeFallback({
   }
 
   // 2. Try Yahoo Finance
-  const yahooRes = await fallbackToYahooFinance(yahooSymbol, { interval, fromDate, toDate });
+  const yahooRes = await fallbackToYahooFinance(yahooSymbol, { interval, apiInterval, fromDate, toDate });
   if (yahooRes?.data?.candles && yahooRes.data.candles.length > 0) {
     return yahooRes;
   }

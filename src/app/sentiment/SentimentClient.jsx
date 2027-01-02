@@ -61,7 +61,13 @@ export default function SentimentClient({ initialData }) {
         {error && (
           <div
             className="error-banner"
+            role="alert"
             style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "10px",
               padding: "12px 16px",
               background: "rgba(239, 68, 68, 0.15)",
               border: "1px solid rgba(239, 68, 68, 0.3)",
@@ -71,6 +77,23 @@ export default function SentimentClient({ initialData }) {
             }}
           >
             <span>⚠️ {error}</span>
+            <button
+              type="button"
+              onClick={handleRefresh}
+              aria-label="Retry loading sentiment data"
+              style={{
+                padding: "5px 12px",
+                borderRadius: "6px",
+                border: "1px solid rgba(239, 68, 68, 0.45)",
+                background: "rgba(239, 68, 68, 0.2)",
+                color: "#fecaca",
+                fontSize: "0.8rem",
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Retry
+            </button>
           </div>
         )}
 

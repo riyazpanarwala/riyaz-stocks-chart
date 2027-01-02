@@ -13,6 +13,7 @@ import { ShimmerBar } from "./Primitives.jsx";
 // ─── Signal Banner ────────────────────────────────────────────
 
 export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain, spot }) {
+  const [showDetails, setShowDetails] = useState(false);
   const meta     = sigMeta(sig.rawSignal);
   const pcrVal   = parseFloat(sig.pcr);
   const pcrColor = pcrVal > 1.2 ? C.green : pcrVal < 0.8 ? C.red : C.yellow;
@@ -67,9 +68,30 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
             {sig.strategyLabel}
           </span>
         )}
-        <span>{sig.reason}</span>
+        <button
+          type="button"
+          onClick={() => setShowDetails((v) => !v)}
+          style={{
+            background: "transparent",
+            border: `1px solid ${C.border}`,
+            borderRadius: 4,
+            padding: "1px 7px",
+            fontSize: 10,
+            color: showDetails ? C.blue : C.muted,
+            cursor: "pointer",
+            fontFamily: "'IBM Plex Mono',monospace",
+            marginLeft: "auto",
+          }}
+        >
+          {showDetails ? "▾ Hide why" : "▸ Why?"}
+        </button>
       </div>
-      {(sig.bothSignals?.chart?.chartStrategy || sig.chartStrategy) && (() => {
+      {showDetails && (
+        <div style={{ width: "100%", fontSize: 11, color: C.muted }}>
+          {sig.reason}
+        </div>
+      )}
+      {showDetails && (sig.bothSignals?.chart?.chartStrategy || sig.chartStrategy) && (() => {
         const cs = sig.bothSignals?.chart?.chartStrategy ?? sig.chartStrategy;
         return (
         <div style={{
@@ -126,7 +148,7 @@ export const SignalBanner = React.memo(function SignalBanner({ sig, atm, maxPain
         </div>
         );
       })()}
-      {(sig.bothSignals?.scalp?.emaStrategy || sig.emaStrategy) && (() => {
+      {showDetails && (sig.bothSignals?.scalp?.emaStrategy || sig.emaStrategy) && (() => {
         const es = sig.bothSignals?.scalp?.emaStrategy ?? sig.emaStrategy;
         const plan = sig.bothSignals?.scalp?.tradePlan ?? sig.tradePlan;
         return (

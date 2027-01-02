@@ -27,6 +27,7 @@ import {
 } from "../actions/screenerAuth";
 import StockSignalModal from "../../components/StockSignalModal";
 import AppNavbar from "../../components/AppNavbar";
+import PasscodeGate from "../../components/PasscodeGate/PasscodeGate.jsx";
 import FO_LIST from "../../components/OptionChainNew/FOlist.js";
 import "./Screener.scss";
 
@@ -1069,6 +1070,7 @@ export default function ScreenerClient() {
             type="button"
             onClick={handleLock}
             className="nav-lock-btn"
+            aria-label="Lock Screener Session"
             title="Lock Screener Session"
           >
             <FiLock size={12} /> Lock
@@ -1078,69 +1080,22 @@ export default function ScreenerClient() {
 
       {/* ── Main Container ── */}
       <div className="screener-container">
-        {isCheckingAuth ? (
-          <div className="screener-auth-loading">
-            <div className="signal-spinner" />
-            <p>Verifying screener access permissions...</p>
-          </div>
-        ) : !isAuthenticated ? (
-          <div className="screener-lock-wrapper">
-            <div className="lock-card">
-              <div className="lock-icon-circle">
-                <FiShield size={34} />
-              </div>
-              <h2>Restricted Access: Market Screener</h2>
-              <p className="lock-subtitle">
-                Real-time algorithmic NSE stock scanning is reserved for authorized traders.
-                Please enter your passcode to unlock.
-              </p>
-
-              <form onSubmit={handleUnlock} className="lock-form">
-                <div className="lock-input-group">
-                  <span className="lock-input-icon"><FiKey size={16} /></span>
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    placeholder="Enter access passcode..."
-                    value={passcode}
-                    onChange={(e) => {
-                      setPasscode(e.target.value);
-                      if (authError) setAuthError("");
-                    }}
-                    autoFocus
-                    disabled={isSubmittingAuth}
-                  />
-                  <button
-                    type="button"
-                    className="btn-toggle-eye"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    title={showPassword ? "Hide passcode" : "Show passcode"}
-                    tabIndex={-1}
-                  >
-                    {showPassword ? <FiEyeOff size={16} /> : <FiEye size={16} />}
-                  </button>
-                </div>
-
-                {authError && (
-                  <div className="auth-error-banner" role="alert">
-                    <FiAlertTriangle size={14} />
-                    <span>{authError}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  className="btn-unlock"
-                  disabled={isSubmittingAuth || !passcode.trim()}
-                >
-                  {isSubmittingAuth ? "Verifying..." : "🔓 Unlock Screener"}
-                </button>
-              </form>
-
-              <div className="lock-footer-hint">
-                🔒 Protected by secure 30-day session authentication.
-              </div>
-            </div>
-          </div>
+        {isCheckingAuth || !isAuthenticated ? (
+          <PasscodeGate
+            isChecking={isCheckingAuth}
+            loadingText="Verifying screener access permissions..."
+            title="Restricted Access: Market Screener"
+            subtitle="Real-time algorithmic NSE stock scanning is reserved for authorized traders. Please enter your passcode to unlock."
+            buttonLabel="🔓 Unlock Screener"
+            passcode={passcode}
+            onPasscodeChange={(val) => {
+              setPasscode(val);
+              if (authError) setAuthError("");
+            }}
+            onSubmit={handleUnlock}
+            error={authError}
+            isSubmitting={isSubmittingAuth}
+          />
         ) : (
           <>
             {/* ── Control Hero ── */}

@@ -55,10 +55,10 @@ export default function AppNavbar({
   return (
     <nav className={styles.navbar} aria-label="Main Navigation">
       <Link href="/" className={styles.brand}>
-        <h1>
+        <span className={styles.brandTitle}>
           {icon}
           <span>{title}</span>
-        </h1>
+        </span>
       </Link>
 
       <div className={styles.navLinks}>

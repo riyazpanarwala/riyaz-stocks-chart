@@ -3,12 +3,15 @@ import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 
 export default function ThemeProvider({ children }) {
-  const [theme, setTheme] = useState("light");
+  const [theme, setTheme] = useState("dark");
 
   useEffect(() => {
     const saved = localStorage.getItem("theme") || "dark";
     setTheme(saved);
     document.documentElement.setAttribute("data-theme", saved);
+    window.dispatchEvent(new CustomEvent("themechange", {
+      detail: { theme: saved },
+    }));
   }, []);
 
   const toggle = () => {

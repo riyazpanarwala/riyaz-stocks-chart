@@ -2,6 +2,12 @@
 "use server";
 
 import { sendTelegramMessage } from "../../services/notification/telegramNotifier.js";
+import { checkScreenerAccessAction } from "./screenerAuth.js";
+
+async function ensureAuthorized() {
+  const auth = await checkScreenerAccessAction();
+  return Boolean(auth?.authenticated);
+}
 
 const MAX_DEDUPE_ENTRIES = 200;
 const sentKeys = new Set();
@@ -98,6 +104,9 @@ function buildBuySignalMessage({
  * Deduplicates by symbol + expiry + side + strike + triggerCandleTs.
  */
 export async function sendOptionBuySignalTelegramAction(payload) {
+  if (!(await ensureAuthorized())) {
+    return { sent: false, skipped: true, reason: "Unauthorized." };
+  }
   const rawSignal = payload?.rawSignal;
   if (rawSignal !== "BUY CALL" && rawSignal !== "BUY PUT") {
     return { sent: false, skipped: true, reason: "Not a BUY CALL/PUT signal." };
@@ -182,6 +191,9 @@ function buildMockTradeMessage(trade) {
  * Deduplicates by trade.id.
  */
 export async function sendMockTradeTelegramAction(trade) {
+  if (!(await ensureAuthorized())) {
+    return { sent: false, skipped: true, reason: "Unauthorized." };
+  }
   if (!trade?.id || trade.status !== "OPEN") {
     return { sent: false, skipped: true, reason: "Not an open mock trade." };
   }
@@ -255,6 +267,9 @@ function buildOpenTradeSignalWarningMessage({
  * Deduplicates by warningType + openTrade.id + strategy + side + triggerToken.
  */
 export async function sendOpenTradeSignalWarningTelegramAction(payload) {
+  if (!(await ensureAuthorized())) {
+    return { sent: false, skipped: true, reason: "Unauthorized." };
+  }
   const warningType = payload?.warningType;
   const openTrade = payload?.openTrade;
   const newSignal = payload?.newSignal;
@@ -332,6 +347,9 @@ function buildBreakoutSignalMessage({
  * even if an EMA or mock trade is already open. Deduplicates by symbol + expiry + signal.id.
  */
 export async function sendBreakoutSignalTelegramAction(payload) {
+  if (!(await ensureAuthorized())) {
+    return { sent: false, skipped: true, reason: "Unauthorized." };
+  }
   const signal = payload?.signal;
   if (!signal?.id || (signal.strength ?? 0) < 65) {
     return { sent: false, skipped: true, reason: "Below 65% strength or missing id." };

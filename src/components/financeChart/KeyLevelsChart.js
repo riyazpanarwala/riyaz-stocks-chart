@@ -1,20 +1,9 @@
 import React from "react";
 import { LineSeries } from "@riyazpanarwala/series";
 import { format } from "d3-format";
+import { useThemeColors } from "./useThemeColors";
 
 const priceFmt = format(".2f");
-
-const PRIMARY_LEVELS = [
-  { key: "pdh", label: "PDH", color: "#22c55e", dash: "LongDash", width: 1.5, opacity: 0.9 },
-  { key: "pdl", label: "PDL", color: "#ef4444", dash: "LongDash", width: 1.5, opacity: 0.9 },
-  { key: "pivot", label: "P", color: "#eab308", dash: "ShortDash", width: 1.4, opacity: 0.9 },
-];
-
-const SECONDARY_LEVELS = [
-  { key: "pdc", label: "PDC", color: "#94a3b8", dash: "ShortDot", width: 1, opacity: 0.55, compareTo: "pivot" },
-  { key: "r1", label: "R1", color: "#f97316", dash: "ShortDash", width: 1, opacity: 0.55, compareTo: "pdh" },
-  { key: "s1", label: "S1", color: "#06b6d4", dash: "ShortDash", width: 1, opacity: 0.55, compareTo: "pdl" },
-];
 
 function isDistinct(value, refValue) {
   if (!Number.isFinite(value)) return false;
@@ -24,17 +13,30 @@ function isDistinct(value, refValue) {
 
 /**
  * Renders clean horizontal PDH / PDL / P (and distinct PDC / R1 / S1) lines
- * with a dark pill legend so labels stay legible over candles.
+ * with a theme-aware pill legend so labels stay legible in both dark and light mode.
  */
 const KeyLevelsChart = ({ levels, tooltipOffset = 32 }) => {
+  const colors = useThemeColors();
   if (!levels) return null;
 
-  const linesToDraw = [
-    ...PRIMARY_LEVELS.filter(({ key }) => Number.isFinite(levels[key])),
-    ...SECONDARY_LEVELS.filter(({ key, compareTo }) => isDistinct(levels[key], levels[compareTo])),
+  const primaryLevels = [
+    { key: "pdh", label: "PDH", color: colors.klPdh, dash: "LongDash", width: 1.5, opacity: 0.9 },
+    { key: "pdl", label: "PDL", color: colors.klPdl, dash: "LongDash", width: 1.5, opacity: 0.9 },
+    { key: "pivot", label: "P", color: colors.klPivot, dash: "ShortDash", width: 1.4, opacity: 0.9 },
   ];
 
-  const legendItems = [...PRIMARY_LEVELS, ...SECONDARY_LEVELS].filter(({ key }) =>
+  const secondaryLevels = [
+    { key: "pdc", label: "PDC", color: colors.klPdc, dash: "ShortDot", width: 1, opacity: 0.65, compareTo: "pivot" },
+    { key: "r1", label: "R1", color: colors.klR1, dash: "ShortDash", width: 1, opacity: 0.65, compareTo: "pdh" },
+    { key: "s1", label: "S1", color: colors.klS1, dash: "ShortDash", width: 1, opacity: 0.65, compareTo: "pdl" },
+  ];
+
+  const linesToDraw = [
+    ...primaryLevels.filter(({ key }) => Number.isFinite(levels[key])),
+    ...secondaryLevels.filter(({ key, compareTo }) => isDistinct(levels[key], levels[compareTo])),
+  ];
+
+  const legendItems = [...primaryLevels, ...secondaryLevels].filter(({ key }) =>
     Number.isFinite(levels[key]),
   );
 
@@ -55,7 +57,7 @@ const KeyLevelsChart = ({ levels, tooltipOffset = 32 }) => {
         />
       ))}
 
-      {/* Dark translucent pill so text stays sharp over candles */}
+      {/* Theme-aware translucent pill so text stays sharp over candles */}
       <g transform={`translate(8, ${tooltipOffset})`}>
         <rect
           x={-4}
@@ -63,8 +65,8 @@ const KeyLevelsChart = ({ levels, tooltipOffset = 32 }) => {
           width={pillWidth}
           height={18}
           rx={4}
-          fill="rgba(12, 14, 20, 0.82)"
-          stroke="rgba(255, 255, 255, 0.08)"
+          fill={colors.pillBg}
+          stroke={colors.pillBorder}
           strokeWidth={1}
         />
         {legendItems.map(({ key, label, color }, idx) => (

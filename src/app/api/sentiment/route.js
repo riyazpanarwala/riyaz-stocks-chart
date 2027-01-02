@@ -1,41 +1,14 @@
 // src/app/api/sentiment/route.js
 import { NextResponse } from "next/server";
 import { getMacroSentimentData } from "@/services/market/macroSentimentService.js";
+import { createRefreshThrottle } from "@/lib/server/rateLimit.js";
 
 export const dynamic = "force-dynamic";
 
-// Route-level rate limiting & throttling storage for forced refresh requests
-const ipRateLimitMap = new Map();
-const IP_REFRESH_COOLDOWN_MS = 15 * 1000; // 15 seconds per client IP
-const GLOBAL_REFRESH_COOLDOWN_MS = 10 * 1000; // 10 seconds global cooldown
-let lastGlobalRefreshTime = 0;
-
-/**
- * Extracts client IP identifier from standard proxy headers for rate limiting.
- * @param {Request} request - Incoming request object.
- * @returns {string} Client IP address or fallback identifier.
- */
-function getClientIdentifier(request) {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0].trim();
-  }
-  return request.headers.get("x-real-ip") || "anonymous";
-}
-
-/**
- * Prunes stale entries from the rate limit map to prevent unbounded memory growth.
- * @param {number} now - Current timestamp in milliseconds.
- */
-function pruneRateLimitMap(now) {
-  if (ipRateLimitMap.size > 500) {
-    for (const [ip, timestamp] of ipRateLimitMap.entries()) {
-      if (now - timestamp > IP_REFRESH_COOLDOWN_MS * 4) {
-        ipRateLimitMap.delete(ip);
-      }
-    }
-  }
-}
+const checkRefreshThrottle = createRefreshThrottle({
+  ipCooldownMs: 15 * 1000,
+  globalCooldownMs: 10 * 1000,
+});
 
 /**
  * Route handler for GET /api/sentiment.
@@ -55,21 +28,7 @@ export async function GET(request) {
     let isThrottled = false;
 
     if (requestedRefresh) {
-      const clientIp = getClientIdentifier(request);
-      const lastClientRefresh = ipRateLimitMap.get(clientIp) || 0;
-
-      const isClientCooldown = now - lastClientRefresh < IP_REFRESH_COOLDOWN_MS;
-      const isGlobalCooldown = now - lastGlobalRefreshTime < GLOBAL_REFRESH_COOLDOWN_MS;
-
-      if (isClientCooldown || isGlobalCooldown) {
-        isThrottled = true;
-        shouldForceRefresh = false;
-      } else {
-        shouldForceRefresh = true;
-        ipRateLimitMap.set(clientIp, now);
-        lastGlobalRefreshTime = now;
-        pruneRateLimitMap(now);
-      }
+      ({ shouldForceRefresh, isThrottled } = checkRefreshThrottle(request, now));
     }
 
     const data = await getMacroSentimentData({ forceRefresh: shouldForceRefresh });

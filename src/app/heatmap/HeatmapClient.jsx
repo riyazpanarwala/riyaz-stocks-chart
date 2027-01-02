@@ -134,8 +134,20 @@ export default function HeatmapClient({ initialData = null }) {
       <main className="heatmap-container">
         {/* Error Banner */}
         {error && (
-          <div className="error-banner" style={{ padding: "12px 16px", background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.3)", borderRadius: "8px", color: "#fca5a5", fontSize: "0.85rem" }}>
+          <div
+            className="error-banner"
+            role="alert"
+            style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", padding: "12px 16px", background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.3)", borderRadius: "8px", color: "#fca5a5", fontSize: "0.85rem" }}
+          >
             <span>⚠️ {error}</span>
+            <button
+              type="button"
+              onClick={() => fetchData(true)}
+              aria-label="Retry loading heatmap data"
+              style={{ padding: "5px 12px", borderRadius: "6px", border: "1px solid rgba(239, 68, 68, 0.45)", background: "rgba(239, 68, 68, 0.2)", color: "#fecaca", fontSize: "0.8rem", fontWeight: 600, cursor: "pointer" }}
+            >
+              Retry
+            </button>
           </div>
         )}
 

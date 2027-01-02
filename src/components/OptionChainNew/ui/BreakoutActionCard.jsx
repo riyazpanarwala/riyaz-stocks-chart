@@ -21,6 +21,7 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
 }) {
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
+  const [showTrigger, setShowTrigger] = useState(false);
   const [lockedPlan, setLockedPlan] = useState(null);
   const copyTimeoutRef = useRef(null);
 
@@ -230,8 +231,28 @@ export const BreakoutActionCard = React.memo(function BreakoutActionCard({
         </button>
       </div>
 
-      <div style={{ fontSize: 11, color: C.text, marginBottom: 10 }}>
-        <b>Trigger:</b> {activeBreakout?.title ?? sig?.reason} · {activeBreakout?.detail ?? ""}
+      <div style={{ marginBottom: 8 }}>
+        <button
+          type="button"
+          onClick={() => setShowTrigger((v) => !v)}
+          style={{
+            background: "transparent",
+            border: `1px solid ${C.border}`,
+            borderRadius: 4,
+            padding: "1px 7px",
+            fontSize: 10,
+            color: showTrigger ? C.blue : C.muted,
+            cursor: "pointer",
+            fontFamily: "'IBM Plex Mono',monospace",
+          }}
+        >
+          {showTrigger ? "▾ Hide trigger" : "▸ Trigger details"}
+        </button>
+        {showTrigger && (
+          <div style={{ fontSize: 11, color: C.text, marginTop: 6 }}>
+            <b>Trigger:</b> {activeBreakout?.title ?? sig?.reason} · {activeBreakout?.detail ?? ""}
+          </div>
+        )}
       </div>
 
       <div style={{

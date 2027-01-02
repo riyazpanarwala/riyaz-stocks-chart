@@ -1,12 +1,9 @@
-import { EventEmitter } from "node:events";
-
 const SHOONYA_WS_URL = "wss://api.shoonya.com/NorenWSTP/";
 const HEARTBEAT_INTERVAL_MS = 25_000;
 const IDLE_SHUTDOWN_MS = 30_000;
 
-class ShoonyaStreamManager extends EventEmitter {
+class ShoonyaStreamManager {
   constructor() {
-    super();
     this.ws = null;
     this.status = "idle"; // "idle" | "connecting" | "connected" | "disconnected" | "error"
     this.errorMsg = null;
@@ -16,7 +13,6 @@ class ShoonyaStreamManager extends EventEmitter {
     this.reconnectAttempts = 0;
     this.subscribers = new Map(); // id -> { keys: Set<string>, onTick: Function, onStatus: Function }
     this.activeSubscriptions = new Set(); // Set of "EXCH|TOKEN"
-    this.pendingSubscriptions = new Set();
   }
 
   getStatus() {
@@ -31,6 +27,10 @@ class ShoonyaStreamManager extends EventEmitter {
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
+    }
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
 
     if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) {
@@ -293,6 +293,10 @@ class ShoonyaStreamManager extends EventEmitter {
       // Schedule idle shutdown
       if (this.idleTimer) clearTimeout(this.idleTimer);
       this.idleTimer = setTimeout(() => {
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
         if (this.subscribers.size === 0 && this.ws) {
           try {
             this.ws.close();

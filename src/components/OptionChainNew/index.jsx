@@ -7,7 +7,6 @@ import Link from "next/link";
 import { AnimatePresence, motion } from "framer-motion";
 import { C } from "./constants.js";
 import FO_LIST from "./FOlist.js";
-import { pcrLabel } from "./utils/formatters.js";
 import { playBreakoutChime } from "./utils/soundAlerts.js";
 import {
   sendBreakoutSignalTelegramAction,
@@ -35,12 +34,12 @@ import { OIChart, DeltaOIChart } from "./ui/Charts.jsx";
 import { StrikeTable }        from "./ui/StrikeTable.jsx";
 import { InstitutionalPanel } from "./ui/InstitutionalPanel.jsx";
 import { BreakoutPanel }      from "./ui/BreakoutPanel.jsx";
+import { UnusualActivityPanel } from "./ui/UnusualActivityPanel.jsx";
 import { ExpiryCards }        from "./ui/ExpiryCards.jsx";
 import { MaxPainPcrTracker }  from "./ui/MaxPainPcrTracker.jsx";
 import { NextDaySignalPanel }  from "./ui/NextDaySignalPanel.jsx";
 import { StraddleBanner }     from "./ui/StraddleBanner.jsx";
 import { OptionSpotChart }    from "./ui/OptionSpotChart.jsx";
-import { CallPutDiffTable }   from "./ui/CallPutDiffTable.jsx";
 import { ExpiryGammaWatch } from "./ui/ExpiryGammaWatch.jsx";
 import { IVChangeTracker, OITimeline } from "./ui/ChainHistoryPanels.jsx";
 import { MockTradingPanel } from "./ui/MockTradingPanel.jsx";
@@ -79,7 +78,19 @@ function getDteBadge(expiryStr, nowMs) {
   return { label, color, bg };
 }
 
-// ─── Tab definition ───────────────────────────────────────────
+// ─── Tab groups (UI-only organization; internal tab IDs unchanged) ───
+const TAB_GROUPS = [
+  { id: "oi_iv",   label: "OI & IV",  tabs: ["oi", "doi", "oiTimeline", "ivTracker", "trend"] },
+  { id: "chain",   label: "Chain",    tabs: ["table"] },
+  { id: "charts",  label: "Charts",   tabs: ["candle", "optionPremium"] },
+  { id: "signals", label: "Signals",  tabs: ["breakout", "unusual", "inst", "nextday"] },
+  { id: "trade",   label: "Trade",    tabs: ["mock", "multiLegMock", "payoff"] },
+  { id: "expiry",  label: "Expiries", tabs: ["expiry"] },
+];
+
+function getTabGroup(tabId) {
+  return TAB_GROUPS.find((g) => g.tabs.includes(tabId))?.id ?? "oi_iv";
+}
 
 function Tab({ id, label, activeTab, setActiveTab }) {
   return (
@@ -135,6 +146,8 @@ export default function App({ initialSymbol = null }) {
   const [pendingMultiLeg, setPendingMultiLeg] = useState(null);
   const [selectedExpiry, setSelectedExpiry] = useState(null);
   const [premiumSelection, setPremiumSelection] = useState(null);
+  const [showSignalControls, setShowSignalControls] = useState(false);
+  const [showMarketContext, setShowMarketContext] = useState(false);
   const isInitializedRef = useRef(false);
 
   const handleOpenStrikeChart = useCallback((strike, optionType) => {
@@ -467,10 +480,6 @@ export default function App({ initialSymbol = null }) {
   const pcrVal    = sig ? parseFloat(sig.pcr) : 0;
   const pcrColor  = pcrVal > 1.2 ? C.green : pcrVal < 0.8 ? C.red : C.yellow;
 
-  // FIX #6: guard distToRes/distToSup (now number|null) in footer display.
-  const fmtFooterDist = (val, prefix) =>
-    val != null && Number.isFinite(val) ? `${prefix}${Math.round(val)}` : "—";
-
   return (
     <div style={{ background: C.bg, minHeight: "100vh", color: C.text, fontFamily: "'IBM Plex Mono',monospace" }}>
       <div style={{ maxWidth: 1200, margin: "0 auto", padding: "12px 12px 24px" }}>
@@ -515,87 +524,25 @@ export default function App({ initialSymbol = null }) {
               ⚡ {scalpMode ? "NEARBY ONLY" : "NEARBY STRIKES"}
             </button>
 
-            {/* Signal Candle Timeframe Selector (Scalping vs Swing) */}
-            <div
-              title="Signal candle timeframe: 1m/3m for fast scalping, 5m/15m for swing"
-              style={{
-                display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
-                border: `1px solid ${C.border}`, borderRadius: 7, padding: 2, background: C.surface,
-              }}
-            >
-              <span style={{ fontSize: 10, color: C.muted, padding: "0 5px", fontWeight: 600 }}>TF</span>
-              {[
-                { id: 1, label: "1m" },
-                { id: 3, label: "3m" },
-                { id: 5, label: "5m" },
-                { id: 15, label: "15m" },
-              ].map((tf) => {
-                const active = signalInterval === tf.id;
-                return (
-                  <button
-                    key={tf.id}
-                    type="button"
-                    onClick={() => setSignalInterval(tf.id)}
-                    style={{
-                      border: 0, borderRadius: 5, padding: "5px 8px", cursor: "pointer",
-                      background: active ? "#14253d" : "transparent",
-                      color: active ? C.blue : C.muted,
-                      fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: active ? 700 : 500,
-                    }}
-                  >
-                    {tf.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Strategy Mode Toggle: All (parallel) vs Chart 5m vs Scalp 5m vs V-Shape */}
-            <div
-              title="Strategy mode: All runs Chart 5m, Scalp 5m, and V-Shape in parallel and tags Telegram/mock trades by strategy"
-              style={{
-                display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
-                border: `1px solid ${signalMode === "all" ? C.green : signalMode === "chart" ? "#2dd4bf" : signalMode === "vshape" ? C.purple : C.yellow}`,
-                borderRadius: 7, padding: 2, background: C.surface,
-              }}
-            >
-              {[
-                { id: "all", label: "All", activeBg: "#0d2a16", activeColor: C.green },
-                { id: "chart", label: "Chart 5m", activeBg: "#0d2b24", activeColor: "#2dd4bf" },
-                { id: "scalp", label: "Scalp 5m", activeBg: "#2e240b", activeColor: C.yellow },
-                { id: "vshape", label: "V-Shape", activeBg: "#241336", activeColor: C.purple },
-              ].map((m) => {
-                const active = signalMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setSignalMode(m.id)}
-                    style={{
-                      border: 0, borderRadius: 5, padding: "5px 8px", cursor: "pointer",
-                      background: active ? m.activeBg : "transparent",
-                      color: active ? m.activeColor : C.muted,
-                      fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: active ? 700 : 500,
-                    }}
-                  >
-                    {m.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Sound Toggle (Point 4) */}
+            {/* Collapsible Signal Controls toggle (TF, Strategy Mode, Chime) */}
             <button
-              onClick={toggleSound}
-              title={soundEnabled ? "Breakout audio alerts: ON (Chime on >=80% strength)" : "Breakout audio alerts: OFF"}
+              type="button"
+              onClick={() => setShowSignalControls((v) => !v)}
+              title="Show or hide signal timeframe, strategy mode, and sound alert controls"
               style={{
                 padding: "7px 11px", borderRadius: 7, flexShrink: 0, cursor: "pointer",
-                border: `1px solid ${soundEnabled ? C.green : C.border}`,
-                background: soundEnabled ? "#0d2a16" : "transparent",
-                color: soundEnabled ? C.green : C.muted,
+                border: `1px solid ${showSignalControls ? C.blue : C.border}`,
+                background: showSignalControls ? "#14253d" : "transparent",
+                color: showSignalControls ? C.blue : C.muted,
                 fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: 600,
+                display: "inline-flex", alignItems: "center", gap: 6,
               }}
             >
-              {soundEnabled ? "🔔 Chime: ON" : "🔕 Chime: OFF"}
+              <span>⚙ Controls</span>
+              <span style={{ fontSize: 10, color: C.text, opacity: 0.85 }}>
+                {signalInterval}m · {signalMode === "all" ? "All" : signalMode === "chart" ? "Chart" : signalMode === "scalp" ? "Scalp" : "V-Shape"}{soundEnabled ? " · 🔔" : ""}
+              </span>
+              <span style={{ fontSize: 9 }}>{showSignalControls ? "▴" : "▾"}</span>
             </button>
 
             <button
@@ -619,6 +566,98 @@ export default function App({ initialSymbol = null }) {
              : null}
             </div>
           </div>
+
+          {/* Collapsible advanced signal controls bar */}
+          {showSignalControls && (
+            <div style={{
+              display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap",
+              padding: "8px 10px", marginBottom: 8, borderRadius: 8,
+              background: C.surface, border: `1px solid ${C.border}`,
+            }}>
+              {/* Signal Candle Timeframe Selector (Scalping vs Swing) */}
+              <div
+                title="Signal candle timeframe: 1m/3m for fast scalping, 5m/15m for swing"
+                style={{
+                  display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
+                  border: `1px solid ${C.border}`, borderRadius: 7, padding: 2, background: C.bg,
+                }}
+              >
+                <span style={{ fontSize: 10, color: C.muted, padding: "0 5px", fontWeight: 600 }}>TF</span>
+                {[
+                  { id: 1, label: "1m" },
+                  { id: 3, label: "3m" },
+                  { id: 5, label: "5m" },
+                  { id: 15, label: "15m" },
+                ].map((tf) => {
+                  const active = signalInterval === tf.id;
+                  return (
+                    <button
+                      key={tf.id}
+                      type="button"
+                      onClick={() => setSignalInterval(tf.id)}
+                      style={{
+                        border: 0, borderRadius: 5, padding: "5px 8px", cursor: "pointer",
+                        background: active ? "#14253d" : "transparent",
+                        color: active ? C.blue : C.muted,
+                        fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: active ? 700 : 500,
+                      }}
+                    >
+                      {tf.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Strategy Mode Toggle: All (parallel) vs Chart 5m vs Scalp 5m vs V-Shape */}
+              <div
+                title="Strategy mode: All runs Chart 5m, Scalp 5m, and V-Shape in parallel and tags Telegram/mock trades by strategy"
+                style={{
+                  display: "flex", alignItems: "center", gap: 2, flexShrink: 0,
+                  border: `1px solid ${signalMode === "all" ? C.green : signalMode === "chart" ? "#2dd4bf" : signalMode === "vshape" ? C.purple : C.yellow}`,
+                  borderRadius: 7, padding: 2, background: C.bg,
+                }}
+              >
+                {[
+                  { id: "all", label: "All", activeBg: "#0d2a16", activeColor: C.green },
+                  { id: "chart", label: "Chart 5m", activeBg: "#0d2b24", activeColor: "#2dd4bf" },
+                  { id: "scalp", label: "Scalp 5m", activeBg: "#2e240b", activeColor: C.yellow },
+                  { id: "vshape", label: "V-Shape", activeBg: "#241336", activeColor: C.purple },
+                ].map((m) => {
+                  const active = signalMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setSignalMode(m.id)}
+                      style={{
+                        border: 0, borderRadius: 5, padding: "5px 8px", cursor: "pointer",
+                        background: active ? m.activeBg : "transparent",
+                        color: active ? m.activeColor : C.muted,
+                        fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: active ? 700 : 500,
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Sound Toggle (Point 4) */}
+              <button
+                onClick={toggleSound}
+                title={soundEnabled ? "Breakout audio alerts: ON (Chime on >=80% strength)" : "Breakout audio alerts: OFF"}
+                style={{
+                  padding: "6px 11px", borderRadius: 7, flexShrink: 0, cursor: "pointer",
+                  border: `1px solid ${soundEnabled ? C.green : C.border}`,
+                  background: soundEnabled ? "#0d2a16" : "transparent",
+                  color: soundEnabled ? C.green : C.muted,
+                  fontFamily: "'IBM Plex Mono',monospace", fontSize: 11, fontWeight: 600,
+                }}
+              >
+                {soundEnabled ? "🔔 Chime: ON" : "🔕 Chime: OFF"}
+              </button>
+            </div>
+          )}
 
           {/* Title row */}
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -834,41 +873,146 @@ export default function App({ initialSymbol = null }) {
               isCommodity={isCommodity}
               isShoonya={dataSource === "shoonya"}
             />
-            {sig && <ZoneBadges sig={sig} />}
-            {straddleInfo && <StraddleBanner straddleInfo={straddleInfo} lotSize={instrument.lot} />}
-            <ExpiryGammaWatch rows={rows} spot={underlyingValue} tYears={tYears} candles={candles} expiry={activeExpiry} />
-
-            {/* Tab bar */}
-            <div style={{ display: "flex", gap: 3, marginBottom: 10, borderBottom: `1px solid ${C.border}`, paddingBottom: 4, flexWrap: "wrap" }}>
-              <Tab id="oi"       label="OI Chart"          activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab id="candle"   label="🕯️ Candle Chart"   activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab id="optionPremium" label="Option Premium" activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab id="doi"      label="ΔOI Activity"      activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab id="oiTimeline" label="OI Timeline" activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab id="ivTracker" label="IV Tracker" activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab id="trend"    label="🎯 Max Pain & PCR" activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab id="cpdiff"   label="⚖️ ATM ±5 Diff"    activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab id="table"    label="Strike Table"       activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab id="payoff"   label="📐 Payoff"          activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab id="inst"     label="🧠 Smart Money"    activeTab={activeTab} setActiveTab={setActiveTab} />
-              {instrument.symbol === "NIFTY" && (
-                <Tab id="nextday"  label="🔮 3:15 Next-Day Setup" activeTab={activeTab} setActiveTab={setActiveTab} />
+            {/* Collapsible secondary context: Zones, ATM Straddle, Expiry Gamma Watch */}
+            <div style={{ marginBottom: 10 }}>
+              <button
+                type="button"
+                onClick={() => setShowMarketContext((v) => !v)}
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  padding: "7px 12px",
+                  borderRadius: 8,
+                  border: `1px solid ${C.border}`,
+                  background: C.surface,
+                  color: C.muted,
+                  cursor: "pointer",
+                  fontFamily: "'IBM Plex Mono',monospace",
+                  fontSize: 11,
+                }}
+              >
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600, color: C.text }}>
+                  <span>{showMarketContext ? "▾" : "▸"} Market Context</span>
+                  <span style={{ fontSize: 10, color: C.muted, fontWeight: 400 }}>
+                    Zones · ATM Straddle · Gamma Watch
+                  </span>
+                </span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 10 }}>
+                  {straddleInfo && (
+                    <span>
+                      Straddle <b style={{ color: C.text }}>₹{straddleInfo.straddlePremium.toFixed(1)}</b>{" "}
+                      <span style={{ color: C.blue }}>(±{straddleInfo.expectedMovePts} pts)</span>
+                    </span>
+                  )}
+                  {sig && (
+                    <span>
+                      PCR <b style={{ color: pcrColor }}>{sig.pcr}</b>
+                    </span>
+                  )}
+                  {maxPain > 0 && (
+                    <span>
+                      Max Pain <b style={{ color: C.yellow }}>{maxPain}</b>
+                    </span>
+                  )}
+                </span>
+              </button>
+              {showMarketContext && (
+                <div style={{ marginTop: 8 }}>
+                  {sig && <ZoneBadges sig={sig} />}
+                  {straddleInfo && <StraddleBanner straddleInfo={straddleInfo} lotSize={instrument.lot} />}
+                  <ExpiryGammaWatch rows={rows} spot={underlyingValue} tYears={tYears} candles={candles} expiry={activeExpiry} />
+                </div>
               )}
-              <Tab id="breakout" label={`⚡ Breakouts${breakoutSignals.length ? ` (${breakoutSignals.length})` : ""}`} activeTab={activeTab} setActiveTab={setActiveTab} />
-              <Tab
-                id="mock"
-                label={`🧪 Mock Trading${mockTrading.trades.length ? ` (${mockTrading.stats.openCount > 0 ? `${mockTrading.stats.openCount} Open · ` : ""}${mockTrading.stats.netPnlRs >= 0 ? "+" : "-"}₹${Math.abs(Math.round(mockTrading.stats.netPnlRs))})` : ""}`}
-                activeTab={activeTab}
-                setActiveTab={setActiveTab}
-              />
-              <Tab
-                id="multiLegMock"
-                label={`🧩 Multi-Leg Mock${multiLegMock.trades.length ? ` (${multiLegMock.stats.openCount > 0 ? `${multiLegMock.stats.openCount} Open · ` : ""}${multiLegMock.stats.netPnlRs >= 0 ? "+" : "-"}₹${Math.abs(Math.round(multiLegMock.stats.netPnlRs))})` : ""}`}
-                activeTab={activeTab}
-                setActiveTab={setActiveTab}
-              />
-              {!isIndex && <Tab id="expiry" label="All Expiries" activeTab={activeTab} setActiveTab={setActiveTab} />}
             </div>
+
+            {/* Grouped Tab bar (UI-only organization; internal activeTab IDs preserved) */}
+            {(() => {
+              const activeGroupId = getTabGroup(activeTab);
+              const visibleGroups = TAB_GROUPS.filter((g) => g.id !== "expiry" || !isIndex);
+              const currentGroup = visibleGroups.find((g) => g.id === activeGroupId) ?? visibleGroups[0];
+              const totalMockOpen = (mockTrading.stats.openCount || 0) + (multiLegMock.stats.openCount || 0);
+              const tabLabels = {
+                oi: "OI Chart",
+                doi: "ΔOI Activity",
+                oiTimeline: "OI Timeline",
+                ivTracker: "IV Tracker",
+                trend: "🎯 Max Pain & PCR",
+                table: "Strike Table",
+                candle: "🕯️ Candle Chart",
+                optionPremium: "Option Premium",
+                breakout: `⚡ Breakouts${breakoutSignals.length ? ` (${breakoutSignals.length})` : ""}`,
+                unusual: "🔥 Unusual Vol/OI",
+                inst: "🧠 Smart Money",
+                nextday: "🔮 3:15 Next-Day Setup",
+                mock: `🧪 Mock Trading${mockTrading.trades.length ? ` (${mockTrading.stats.openCount > 0 ? `${mockTrading.stats.openCount} Open · ` : ""}${mockTrading.stats.netPnlRs >= 0 ? "+" : "-"}₹${Math.abs(Math.round(mockTrading.stats.netPnlRs))})` : ""}`,
+                multiLegMock: `🧩 Multi-Leg Mock${multiLegMock.trades.length ? ` (${multiLegMock.stats.openCount > 0 ? `${multiLegMock.stats.openCount} Open · ` : ""}${multiLegMock.stats.netPnlRs >= 0 ? "+" : "-"}₹${Math.abs(Math.round(multiLegMock.stats.netPnlRs))})` : ""}`,
+                payoff: "📐 Payoff",
+                expiry: "All Expiries",
+              };
+              const availableSubTabs = currentGroup.tabs.filter(
+                (t) => t !== "nextday" || instrument.symbol === "NIFTY"
+              );
+
+              return (
+                <div style={{ marginBottom: 10 }}>
+                  {/* Primary group row */}
+                  <div style={{ display: "flex", gap: 4, borderBottom: `1px solid ${C.border}`, paddingBottom: 6, flexWrap: "wrap" }}>
+                    {visibleGroups.map((g) => {
+                      const isActive = g.id === currentGroup.id;
+                      const badge = g.id === "signals" && breakoutSignals.length > 0
+                        ? ` (${breakoutSignals.length})`
+                        : g.id === "trade" && totalMockOpen > 0
+                          ? ` (${totalMockOpen} open)`
+                          : "";
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => {
+                            if (g.id !== currentGroup.id) {
+                              const nextTab = g.tabs.find((t) => t !== "nextday" || instrument.symbol === "NIFTY") ?? g.tabs[0];
+                              setActiveTab(nextTab);
+                            }
+                          }}
+                          style={{
+                            padding: "6px 14px",
+                            borderRadius: 6,
+                            border: `1px solid ${isActive ? C.blue : C.border}`,
+                            background: isActive ? "#14253d" : C.surface,
+                            color: isActive ? C.text : C.muted,
+                            cursor: "pointer",
+                            fontFamily: "'IBM Plex Mono',monospace",
+                            fontSize: 11,
+                            fontWeight: isActive ? 700 : 600,
+                          }}
+                        >
+                          {g.label}{badge}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Secondary sub-tab row */}
+                  {availableSubTabs.length > 1 && (
+                    <div style={{ display: "flex", gap: 3, paddingTop: 6, flexWrap: "wrap" }}>
+                      {availableSubTabs.map((id) => (
+                        <Tab
+                          key={id}
+                          id={id}
+                          label={tabLabels[id]}
+                          activeTab={activeTab}
+                          setActiveTab={setActiveTab}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Refresh overlay */}
             <motion.div
@@ -933,15 +1077,6 @@ export default function App({ initialSymbol = null }) {
                       fetchedAt={fetchedAt} timestamp={error ? null : rawData.timestamp} now={now} marketOpen={mktStatus?.open && !error}
                     />
                   )}
-                  {activeTab === "cpdiff"  && (
-                    <CallPutDiffTable
-                      rows={rows}
-                      atm={atm}
-                      spot={underlyingValue}
-                      sig={sig}
-                      lotSize={instrument.lot}
-                    />
-                  )}
                   {activeTab === "table"   && sig && (
                     <StrikeTable
                       displayRows={displayRows}
@@ -983,6 +1118,16 @@ export default function App({ initialSymbol = null }) {
                   {activeTab === "nextday" && instrument.symbol === "NIFTY" && <NextDaySignalPanel rows={rows} spot={underlyingValue}
                     timestamp={error ? null : rawData.timestamp} candles={candles} now={now} marketOpen={mktStatus?.open} expiry={activeExpiry} sig={sig} />}
                   {activeTab === "breakout" && <BreakoutPanel signals={breakoutSignals} fetchedAt={fetchedAt} />}
+                  {activeTab === "unusual" && (
+                    <UnusualActivityPanel
+                      rows={rows}
+                      atm={atm}
+                      snapshots={snapshots}
+                      timestamp={error ? null : rawData?.timestamp}
+                      now={now}
+                      onOpenChart={handleOpenStrikeChart}
+                    />
+                  )}
                   {activeTab === "mock" && <MockTradingPanel {...mockTrading} liveOrder={liveOrder} now={now} />}
                   {activeTab === "multiLegMock" && (
                     <MultiLegMockPanel
@@ -1006,39 +1151,18 @@ export default function App({ initialSymbol = null }) {
 
             {/* Footer */}
             <div style={{
-              display: "flex", gap: 8, flexWrap: "wrap", fontSize: 10, color: C.muted,
+              display: "flex", alignItems: "center", justifyContent: "space-between",
+              flexWrap: "wrap", gap: 8, fontSize: 10, color: C.muted,
               marginTop: 4, paddingTop: 8, borderTop: `1px solid ${C.border}`,
             }}>
-              <span>Symbol: <b style={{ color: C.text }}>{instrument.symbol}</b></span>
-              <span>·</span>
-              <span>Lot size: <b style={{ color: C.text }}>{instrument.lot}</b></span>
-              <span>·</span>
-              <span>ATM: <b style={{ color: C.blue }}>{atm || "—"}</b></span>
-              <span>·</span>
-              <span>Max Pain: <b style={{ color: C.yellow }}>{maxPain || "—"}</b></span>
-              <span>·</span>
-              {sig && (
-                <>
-                  <span>Resistance: <b style={{ color: C.red }}>{fmtFooterDist(sig.distToRes, "+")}</b></span>
-                  <span>·</span>
-                  <span>Support: <b style={{ color: C.green }}>{fmtFooterDist(sig.distToSup, "-")}</b></span>
-                  <span>·</span>
-                </>
-              )}
-              <span>
-                Market mood (PCR):{" "}
-                <b style={{ color: pcrColor }}>{sig ? pcrLabel(pcrVal) : "—"}</b>
-              </span>
-              <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 6 }}>
-                {timestamp}
-                <span style={{
-                  padding: "1px 7px", borderRadius: 4, fontSize: 9, fontWeight: 700, letterSpacing: 0.5,
-                  background: mktStatus?.open ? "#0d2a16" : "#1c2128",
-                  color:      mktStatus?.open ? "#3fb950" : "#8b949e",
-                  border:     `1px solid ${mktStatus?.open ? "#3fb95044" : "#30363d"}`,
-                }}>
-                  {mktStatus?.label ?? "—"}
-                </span>
+              <span>Last updated: {timestamp}</span>
+              <span style={{
+                padding: "1px 7px", borderRadius: 4, fontSize: 9, fontWeight: 700, letterSpacing: 0.5,
+                background: mktStatus?.open ? "#0d2a16" : "#1c2128",
+                color:      mktStatus?.open ? "#3fb950" : "#8b949e",
+                border:     `1px solid ${mktStatus?.open ? "#3fb95044" : "#30363d"}`,
+              }}>
+                {mktStatus?.label ?? "—"}
               </span>
             </div>
           </>
